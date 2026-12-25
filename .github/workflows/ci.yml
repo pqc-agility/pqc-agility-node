@@ -1,0 +1,97 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    name: Node.js ${{ matrix.node }} over the C ABI (PostgreSQL 19 over TLS)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["24.24.0", "26.15.0"]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Start PostgreSQL 19 (TLS) and load the schema, policy pack, and test users
+        run: |
+          PW=$(openssl rand -hex 16)
+          echo "::add-mask::$PW"
+          bash rust/ci/postgres-tls-certs.sh
+          docker run -d --name pqca-postgres -e POSTGRES_PASSWORD="$PW" -e POSTGRES_DB=pqca -p 15432:5432 \
+            -v /tmp/pg-tls:/tls:ro postgres:19.0 -c ssl=on -c ssl_cert_file=/tls/server.crt \
+            -c ssl_key_file=/tls/server.key -c ssl_groups=X25519MLKEM768:X25519:prime256v1
+          for i in $(seq 1 90); do docker exec pqca-postgres env PGPASSWORD="$PW" psql -h127.0.0.1 -U postgres -d pqca -c "SELECT 1" >/dev/null 2>&1 && break; sleep 2; done
+          for f in rust/spec/schema/postgresql/0*.sql rust/spec/policy-packs/core/2026.12.4/pack.postgresql.sql rust/ci/postgres-test-users.sql; do
+            docker exec -i pqca-postgres env PGPASSWORD="$PW" psql -q -v ON_ERROR_STOP=1 -h127.0.0.1 -U postgres -d pqca < "$f"
+          done
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master on 2026-11-15
+        with:
+          toolchain: stable
+      - name: Build the native library from the pinned Rust core
+        run: cargo build --locked --manifest-path rust/Cargo.toml -p pqc-agility-ffi
+      # No install scripts run: Koffi's binaries come in its per-platform packages, pinned with
+      # their hashes in package-lock.json.
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Tests
+        run: npm test
+        env:
+          PQCA_LIBRARY: ${{ github.workspace }}/rust/target/debug/libpqc_agility.so
+          PQCA_TEST_PG_HOST: 127.0.0.1
+          PQCA_TEST_PG_PORT: "15432"
+          PQCA_TEST_PG_CA_FILE: /tmp/pg-tls/ca.crt
+      - name: The example programs (examples/), each part as its own database user
+        run: bash examples/run.sh
+        env:
+          CI: "1"
+          PQCA_LIBRARY: ${{ github.workspace }}/rust/target/debug/libpqc_agility.so
+          PQCA_TEST_PG_HOST: 127.0.0.1
+          PQCA_TEST_PG_PORT: "15432"
+          PQCA_TEST_PG_CA_FILE: /tmp/pg-tls/ca.crt
+      - name: TypeScript declarations
+        if: matrix.node == '26.15.0'
+        run: npm run check-types
+
+  other-systems:
+    name: Node.js 26 on ${{ matrix.os }} (no database)
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.15.0"
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master on 2026-11-15
+        with:
+          toolchain: stable
+      - name: Build the native library from the pinned Rust core
+        run: cargo build --locked --manifest-path rust/Cargo.toml -p pqc-agility-ffi
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Tests (the database tests skip)
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Windows) export PQCA_LIBRARY="$GITHUB_WORKSPACE/rust/target/debug/pqc_agility.dll" ;;
+            macOS) export PQCA_LIBRARY="$GITHUB_WORKSPACE/rust/target/debug/libpqc_agility.dylib" ;;
+          esac
+          npm test

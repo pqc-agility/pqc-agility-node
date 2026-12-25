@@ -1,0 +1,54 @@
+{
+  "name": "pqc-agility",
+  "version": "0.1.0-beta.6",
+  "description": "PQC Agility for Node.js: post-quantum field, file and message protection with policy-driven algorithm changes, over the PQC Agility C library.",
+  "license": "Apache-2.0",
+  "author": "Raghuveer Dendukuri",
+  "homepage": "https://pqcagility.dev/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pqc-agility/pqc-agility-node.git"
+  },
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.js"
+    }
+  },
+  "types": "./src/index.d.ts",
+  "bin": {
+    "pqca-install": "bin/pqca-install.js"
+  },
+  "files": [
+    "src/",
+    "bin/",
+    "native.json",
+    "LICENSE",
+    "README.md",
+    "SECURITY.md"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "keywords": [
+    "post-quantum",
+    "pqc",
+    "ml-kem",
+    "ml-dsa",
+    "encryption",
+    "crypto-agility"
+  ],
+  "scripts": {
+    "test": "node --test tests/",
+    "check-types": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "koffi": "3.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "pg": "8.23.1",
+    "typescript": "7.0.2"
+  }
+}

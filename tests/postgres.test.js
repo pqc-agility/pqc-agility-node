@@ -1,0 +1,194 @@
+// Provisioning, the engine and erasure end to end against PostgreSQL, each under its own role.
+import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, test } from "node:test";
+import { monitorEventLoopDelay } from "node:perf_hooks";
+import { Engine, PqcaError, Provisioning } from "../src/index.js";
+import { WITH_PG, actor, config, roleEnv, uuid7 } from "./helpers.js";
+
+const skip = WITH_PG ? false : "PQCA_TEST_PG_HOST / PQCA_TEST_PG_PORT not set";
+
+describe("with PostgreSQL", { skip }, () => {
+  test("provision, protect, search, open", async () => {
+    roleEnv("PQCA_NODE_POL", "pqca_pol", "pol-test-only");
+    roleEnv("PQCA_NODE_PROV", "pqca_prov", "prov-test-only");
+    roleEnv("PQCA_NODE_RT", "pqca_rt", "rt-test-only");
+    const [org, service] = [uuid7(), `node-${uuid7().slice(24)}`];
+
+    {
+      await using admin = await Provisioning.open(config("PQCA_NODE_POL"));
+      await admin.assignProfile("NIST_FIPS", "2026-01-01", actor(), { orgId: org });
+    }
+    let key;
+    {
+      await using prov = await Provisioning.open(config("PQCA_NODE_PROV"));
+      const b = await prov.addKeyVersion("node-contact", actor(), { orgId: org, dsAlgorithm: "ML-DSA-65", blindIndexAlgorithm: "HMAC-SHA512" });
+      assert.deepEqual([b.org_id, b.key_label, b.key_version], [org, "node-contact", 1]);
+      await assert.rejects(
+        prov.addKeyVersion("node-weak", actor(), { orgId: org, dsAlgorithm: "SLH-DSA-SHA2-128s" }),
+        (e) => e.reason === "policy_refused",
+      );
+      await prov.upsertFieldPolicy(actor(), {
+        service_name: service, table_name: "customers", column_name: "email", classification: "sensitive_searchable",
+        key_label: "node-contact", blind_index_mode: "standalone", normalization_rule: "nfc_trim_lower",
+      });
+      assert.ok((await prov.verifyAuditChain()) >= 2);
+      key = await prov.generateCheckpointKey();
+      assert.ok(key.signer_key_id.startsWith("sha256:"));
+      const bom = await prov.exportCbom();
+      assert.deepEqual([bom.bomFormat, bom.specVersion], ["CycloneDX", "1.6"]);
+      assert.ok(bom.components.map((c) => c.name).includes("node-contact v1 (encryption)"));
+      assert.ok(!JSON.stringify(bom).includes(org));
+      assert.ok(JSON.stringify(await prov.exportCbom({ includeTenants: true })).includes(org));
+    }
+
+    // Signed checkpoints, by the policy administration role only.
+    const dir = await mkdtemp(join(tmpdir(), "pqca-node-"));
+    try {
+      const path = join(dir, "checkpoint-key.json");
+      await writeFile(path, key.key_file, { mode: 0o600 });
+      const signed = { signer: { kind: "key_file", path }, trusted_keys: { [key.signer_key_id]: key.public_key_b64 } };
+      {
+        await using admin = await Provisioning.open(config("PQCA_NODE_POL", { audit_checkpoints: signed }));
+        const cp = await admin.writeCheckpoint();
+        assert.equal(cp.signer_key_id, key.signer_key_id);
+        assert.ok((await admin.checkpoints()).some((c) => JSON.stringify(c) === JSON.stringify(cp)));
+        assert.ok((await admin.verifyAuditChainWith([cp])) >= 2);
+        const forged = { ...cp, event_count: String(Number(cp.event_count) + 1) };
+        await assert.rejects(admin.verifyAuditChainWith([forged]), PqcaError);
+      }
+      {
+        await using prov = await Provisioning.open(config("PQCA_NODE_PROV", { audit_checkpoints: signed }));
+        await assert.rejects(prov.writeCheckpoint(), PqcaError);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+
+    const engine = await Engine.open(config("PQCA_NODE_RT", { required: ["AES-256-CTR", "ML-DSA-65", "HMAC-SHA512"], service_name: service }));
+    const row = uuid7();
+    const stored = await engine.protectField("customers", "email", [row], "Alice@Example.com", { orgId: org });
+    assert.equal(stored.key_label, "node-contact");
+    assert.ok(stored.blind_index);
+    const q = await engine.blindIndexQuery("customers", "email", "  ALICE@example.COM ", { orgId: org });
+    assert.ok(q.includes(stored.blind_index));
+    assert.deepEqual(await engine.openField("customers", "email", [row], stored), Buffer.from("Alice@Example.com"));
+    await assert.rejects(
+      engine.countSubjectValues({ kind: "sidecar", table: "crypto_envelopes" }, "customers", "email", { orgId: org }),
+      (e) => e.reason === "policy_not_supported",
+    );
+    await assert.rejects(engine.openField("customers", "email", [uuid7()], stored), PqcaError);
+    const sig = stored.signature;
+    const tampered = { ...stored, signature: sig.slice(0, -2) + (sig.endsWith("AA") ? "BB" : "AA") };
+    await assert.rejects(engine.openField("customers", "email", [row], tampered), (e) => !e.message.includes("Alice"));
+    await assert.rejects(engine.call("no_such_operation", {}), (e) => e.reason === "unsupported");
+
+    // Many calls at once share the handle, and the event loop keeps running meanwhile.
+    const delay = monitorEventLoopDelay({ resolution: 10 });
+    delay.enable();
+    const n = 200;
+    const values = await Promise.all(
+      Array.from({ length: n }, async (_, i) => {
+        const pk = [uuid7()];
+        const v = await engine.protectField("customers", "email", pk, `u${i}@example.com`, { orgId: org });
+        return (await engine.openField("customers", "email", pk, v)).toString();
+      }),
+    );
+    delay.disable();
+    assert.deepEqual(values.sort(), Array.from({ length: n }, (_, i) => `u${i}@example.com`).sort());
+    // Event-loop delay stays far below one database round trip per call (the calls ran on worker threads).
+    assert.ok(delay.max / 1e6 < 250, `event loop blocked for ${delay.max / 1e6} ms`);
+
+    engine.close();
+    await assert.rejects(engine.protectField("customers", "email", ["x"], "x"), (e) => e.reason === "closed");
+  });
+
+  test("transition actions: listed, moved by the policy role, refused for provisioning", async () => {
+    roleEnv("PQCA_NODE_APOL", "pqca_pol", "pol-test-only");
+    roleEnv("PQCA_NODE_APROV", "pqca_prov", "prov-test-only");
+    const org = uuid7();
+    await using admin = await Provisioning.open(config("PQCA_NODE_APOL"));
+    await using prov = await Provisioning.open(config("PQCA_NODE_APROV"));
+    // A new key version is checked against the tenant's profile, so the tenant needs one.
+    await admin.assignProfile("NIST_FIPS", "2026-01-01", actor(), { orgId: org });
+    await prov.addKeyVersion("node-pre-hybrid", actor(), { orgId: org });
+    // The tenant then follows a profile that asks for hybrids: version 1 draws findings.
+    await admin.assignProfile("EU_BSI_HYBRID", "2026-12-01", actor(), { orgId: org });
+    const report = await admin.evaluatePolicy("2026-12-25", actor());
+    assert.equal(report.closed, 0);
+    const mine = await admin.listActions({ orgId: org, keyLabel: "node-pre-hybrid" });
+    assert.ok(mine.length > 0, JSON.stringify(report));
+    assert.ok(mine.every((a) => a.state === "proposed" && a.key_version === 1));
+    assert.deepEqual(await admin.listActions({ orgId: org, keyLabel: "node-pre-hybrid", limit: 1 }), mine.slice(0, 1));
+    await admin.setActionState(mine[0].action_id, "approved", "rotate to a hybrid", actor());
+    const approved = await admin.listActions({ orgId: org, keyLabel: "node-pre-hybrid", states: ["approved"] });
+    assert.deepEqual(approved.map((a) => a.action_id), [mine[0].action_id]);
+    assert.equal(approved[0].state_reason, "rotate to a hybrid");
+    await assert.rejects(admin.setActionState(mine[0].action_id, "proposed", "undo", actor()), (e) => e.reason === "transition_not_allowed");
+    await assert.rejects(admin.listActions({ limit: 0 }), (e) => e.reason === "invalid_request");
+    const seen = await prov.listActions({ orgId: org, keyLabel: "node-pre-hybrid", states: ["proposed", "approved"] });
+    assert.equal(seen.length, mine.length);
+    await assert.rejects(prov.setActionState(mine[0].action_id, "done", "rotated", actor()), (e) => e.reason === "store_refused");
+  });
+
+  test("Mode C and messages between two organizations", async () => {
+    roleEnv("PQCA_NODE_WPOL", "pqca_pol", "pol-test-only");
+    roleEnv("PQCA_NODE_WPROV", "pqca_prov", "prov-test-only");
+    roleEnv("PQCA_NODE_WRT", "pqca_rt", "rt-test-only");
+    const [sender, receiver, service] = [uuid7(), uuid7(), `node-w-${uuid7().slice(24)}`];
+    {
+      await using admin = await Provisioning.open(config("PQCA_NODE_WPOL"));
+      for (const org of [sender, receiver]) await admin.assignProfile("NIST_FIPS", "2026-01-01", actor(), { orgId: org });
+    }
+    {
+      await using prov = await Provisioning.open(config("PQCA_NODE_WPROV"));
+      await prov.addKeyVersion("node-subj", actor(), { orgId: sender, subjectKek: true });
+      await prov.upsertFieldPolicy(actor(), {
+        service_name: service, table_name: "patients", column_name: "diagnosis", classification: "sensitive",
+        key_label: "node-subj", data_subject_scope: true,
+      });
+      await prov.addKeyVersion("node-out", actor(), { orgId: sender });
+      await prov.addKeyVersion("node-in", actor(), { orgId: receiver, kemAlgorithm: "ML-KEM-768" });
+    }
+    let signPub, kemPub;
+    {
+      await using engine = await Engine.open(config("PQCA_NODE_WRT", { service_name: service }));
+      const [row, subject] = [[uuid7()], uuid7()];
+      const v = await engine.protectSubjectField("patients", "diagnosis", row, "flu", subject, { orgId: sender });
+      assert.deepEqual(await engine.openSubjectField("patients", "diagnosis", row, v, subject), Buffer.from("flu"));
+      await assert.rejects(engine.openSubjectField("patients", "diagnosis", row, v, uuid7()), PqcaError);
+      signPub = await engine.publicKeys("node-out", 1, { orgId: sender });
+      kemPub = await engine.publicKeys("node-in", 1, { orgId: receiver });
+      assert.ok(signPub.signature);
+      assert.equal(kemPub.encryption.kem_algorithm, "ML-KEM-768");
+    }
+    let toReceiver;
+    {
+      await using prov = await Provisioning.open(config("PQCA_NODE_WPROV"));
+      toReceiver = await prov.registerCounterparty(receiver, "Receiver Bank", actor(), { orgId: sender });
+      await prov.importCounterpartyKeys(toReceiver, "node-in", 1, actor(), { encryption: kemPub.encryption });
+      await prov.upsertWireChannelPolicy(actor(), {
+        org_id: sender, counterparty_id: toReceiver, channel: "b2b", direction: "outbound",
+        signer_key_label: "node-out", recipient_key_label: "node-in", replay_window_seconds: 300,
+      });
+      const fromSender = await prov.registerCounterparty(sender, "Sender Bank", actor(), { orgId: receiver });
+      await prov.importCounterpartyKeys(fromSender, "node-out", 1, actor(), { signature: signPub.signature });
+      await prov.upsertWireChannelPolicy(actor(), {
+        org_id: receiver, counterparty_id: fromSender, channel: "b2b", direction: "inbound",
+        signer_key_label: "node-out", recipient_key_label: "node-in", replay_window_seconds: 300,
+      });
+    }
+    await using engine = await Engine.open(config("PQCA_NODE_WRT", { service_name: service }));
+    const messageId = uuid7();
+    const env = await engine.sealWire("b2b", sender, '{"amount":"10.00"}', {
+      counterpartyId: toReceiver, messageId, endpoint: "POST /v1/payments",
+    });
+    const opened = await engine.openWire(env, "b2b", receiver, { endpoint: "POST /v1/payments" });
+    assert.deepEqual(opened.payload, Buffer.from('{"amount":"10.00"}'));
+    assert.deepEqual([opened.sender_org_id, opened.message_id], [sender, messageId]);
+    await assert.rejects(engine.openWire(env, "b2b", receiver, { endpoint: "POST /v1/payments" }), (e) => e.reason === "replay_detected");
+    await assert.rejects(engine.openWire(env, "b2b", receiver, { endpoint: "POST /v1/refunds" }), (e) => e.reason === "context_mismatch");
+  });
+});

@@ -1,0 +1,110 @@
+# PQC Agility for Node.js
+
+Post-quantum cryptographic agility for application data in Node.js: protect database fields,
+log fields, files, and messages between organizations with algorithms chosen by policy, not by
+code, so a deployment moves between algorithms without rewriting the application or its data.
+
+This package implements the [PQC Agility specification](https://github.com/pqc-agility/spec)
+(Blueprint v8.2). Its cryptography and I/O come from the Rust core,
+[`pqc-agility-rust`](https://github.com/pqc-agility/pqc-agility-rust), through its C ABI, called
+with [Koffi](https://koffi.dev/) (no compiler needed).
+
+**Status:** pre-release, not yet on npm. Node.js 24 and 26.
+
+## Handles
+
+| Handle | Use | Calls |
+| :--- | :--- | :--- |
+| `Engine` | Runtime role of one service: fields, blind-index queries, Mode C subject fields, wire envelopes, rotation batches | `await Engine.open(config)`; every call returns a Promise |
+| `Provisioning` | Key versions, field and wire-channel policies, counterparties, profiles, policy evaluation and transition actions, audit chain and signed checkpoints, rotation jobs, the live CBOM | `await Provisioning.open(config)`; Promises |
+| `Erasure` | Retention rules, legal holds, erasure requests, and the scheduled job (the erasure operator's database user) | `await Erasure.open(config)`; Promises |
+| `Core` | The sans-I/O core: the application resolves keys itself and passes them in; fields, blind indexes, log fields, Mode C, wire envelopes, files; and single primitives (ML-KEM, ML-DSA, hybrids) | `new Core(config)`; calls return directly, files are streamed |
+
+Every handle takes a deployment configuration
+([schema](https://github.com/pqc-agility/spec/blob/main/interfaces/schemas/deployment-config-v1.schema.json),
+[examples](https://github.com/pqc-agility/spec/tree/main/interfaces/examples/deployment)). Secrets
+(database passwords, tokens) come from the environment, never from the configuration. Failures
+throw `PqcaError` with a `reason` code and no secrets.
+
+```js
+import { Engine } from "pqc-agility";
+
+await using engine = await Engine.open(config);
+const stored = await engine.protectField("customers", "email", [rowId], "alice@example.com", { orgId });
+const plaintext = await engine.openField("customers", "email", [rowId], stored);
+```
+
+**The event loop is never blocked.** `Engine`, `Provisioning` and `Erasure` reach databases and
+secrets stores, so each call runs on a worker thread of Koffi's pool and resolves when it ends.
+`Core` only computes (microseconds to a few milliseconds), so its calls return directly. At most
+128 native calls are queued at once; further calls wait in JavaScript.
+
+**Handles** can be used by many calls at once. Close them with `close()`, `using` or
+`await using`; a handle that is never closed is closed when it is garbage-collected. Closing one
+while calls run is safe: those calls finish, later ones fail with reason `closed`.
+
+**Plaintext** comes back as `Buffer`. JavaScript cannot wipe strings, so keep plaintext lifetimes
+short; the request buffers this package builds are zeroed after each call, and the library wipes
+its own copies.
+
+## The native library
+
+`npx pqca-install` downloads the C library for this platform from the Rust core's GitHub release
+named in `native.json`, checks its SHA-256 against the value there, and places it in the
+package's `lib/native` folder. An archive with another hash is never unpacked. Without network
+access, download the archive another way and run `npx pqca-install --from <file>`;
+`npx pqca-install --url` prints the address and the expected SHA-256. `PQCA_LIBRARY` points the
+package at a library somewhere else (for example one you built).
+
+Platforms: Linux (glibc and musl) on x86-64 and ARM64, macOS on x86-64 and ARM64, Windows on
+x86-64. The package needs a library with C ABI 2 and refuses another when it loads; a method whose
+operation the loaded library lacks fails with reason `unsupported`.
+
+**Native call stacks.** Koffi runs each native call on a stack it allocates. The library needed
+between 128 and 256 KiB in our tests, more than Koffi's default of 128 KiB for asynchronous
+calls, so this package sets 8 MiB for every call (reserved memory; only what a call touches is
+used). Koffi accepts this setting only before its first call: import `pqc-agility` before any
+other package uses Koffi, or the import fails with a message saying so.
+
+## Examples
+
+Complete programs in [`examples/`](examples/), run in CI against PostgreSQL 19 over TLS:
+`fields` (setup, protect, search, open), `envelope` (the public-key envelope), `erasure`
+(retention rules, a legal hold, and the scheduled job), `rotation` (a rotation job with a second
+person's approval, checks, and cut-over), `messages` (two organizations), `cbom` (the live CBOM),
+`files` and `core` (no database). Each part connects as its own database user. To run them on
+your computer, with Docker or nerdctl and the native library built (see below):
+
+```sh
+npm ci --ignore-scripts
+PQCA_LIBRARY=rust/target/debug/libpqc_agility.so examples/run.sh            # every example
+RUNTIME=nerdctl PQCA_LIBRARY=... examples/run.sh messages
+```
+
+## Building and testing
+
+```bash
+git clone --recurse-submodules https://github.com/pqc-agility/pqc-agility-node.git
+cd pqc-agility-node
+cargo build --locked --manifest-path rust/Cargo.toml -p pqc-agility-ffi
+npm ci --ignore-scripts
+PQCA_LIBRARY="$PWD/rust/target/debug/libpqc_agility.so" npm test
+npm run check-types
+```
+
+Dependencies are exact versions with hashes in `package-lock.json`, each at least two weeks old
+when added; no install scripts run. The only runtime dependency is Koffi. The `rust` submodule
+pins the Rust core (which pins the specification). Tests that need PostgreSQL skip unless
+`PQCA_TEST_PG_HOST` and `PQCA_TEST_PG_PORT` are set; CI runs them (see
+`.github/workflows/ci.yml`).
+
+## Security
+
+See [SECURITY.md](SECURITY.md). Vulnerabilities in the Rust core are reported to
+[`pqc-agility-rust`](https://github.com/pqc-agility/pqc-agility-rust/security).
+
+## License
+
+Apache-2.0.
+
+Built by a person with AI: see [who is behind it](https://pqcagility.dev/about/#who-is-behind-it).
