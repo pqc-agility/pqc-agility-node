@@ -1,7 +1,11 @@
 name: release
 
 # Publishes a version: pushing the tag v<version> from a commit on main whose CI passed. The
-# version is the one of the Rust core that native.json and the submodule name. Publishing waits
+# version is the one of the Rust core that native.json and the submodule name. The Rust core's C
+# library goes in one package per platform (@pqc-agility/pqc-agility-<os>-<cpu>[-<libc>]), built
+# from the Rust release archives after checking each SHA-256 against native.json; the main
+# package names them as optionalDependencies at the same version, so npm installs only the one
+# that matches the machine. The platform packages are published first. Publishing waits
 # for approval in the npm environment and carries provenance (a signed statement of the commit
 # and workflow that built the package). npm trusted publishing: npm accepts this workflow's
 # short-lived OIDC identity for the npm environment; no token is stored anywhere.
@@ -52,6 +56,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    # gh release download reads the public Rust release with this workflow's token.
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -60,6 +65,28 @@ jobs:
         with:
           node-version: "24.24.0"
           registry-url: "https://registry.npmjs.org"
+      - name: The Rust core's release archives (each SHA-256 is checked when its package is built)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/archives"
+          gh release download "$GITHUB_REF_NAME" -R pqc-agility/pqc-agility-rust \
+            --pattern 'pqc-agility-c-*.tar.gz' --dir "$RUNNER_TEMP/archives"
+      - name: Build the platform packages
+        run: node scripts/platform-packages.js "$RUNNER_TEMP/archives" "$RUNNER_TEMP/platforms"
+      - name: Publish the platform packages (a version already on npm is left as it is)
+        run: |
+          tag=latest
+          case "$GITHUB_REF_NAME" in *-*) tag=beta;; esac
+          for dir in "$RUNNER_TEMP"/platforms/*/; do
+            name=$(jq -r .name "$dir/package.json"); version=$(jq -r .version "$dir/package.json")
+            if npm view "$name@$version" version >/dev/null 2>&1; then
+              echo "$name@$version is already on npm"; continue
+            fi
+            (cd "$dir" && npm pack --dry-run && npm publish --provenance --access public --tag "$tag")
+          done
+      - name: Name the platform packages as optionalDependencies
+        run: node scripts/platform-packages.js --optional-dependencies
       - name: The files that go into the package
         run: npm pack --dry-run
       - name: Publish
@@ -82,4 +109,4 @@ jobs:
           pre=$(case "$GITHUB_REF_NAME" in *-*) echo --prerelease;; esac)
           gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --verify-tag $pre \
             --title "PQC Agility for Node.js $GITHUB_REF_NAME" \
-            --notes "On npm as @pqc-agility/pqc-agility. After installing it, run npx pqca-install to get the native library, checked against native.json."
+            --notes "On npm as @pqc-agility/pqc-agility, with the Rust core $GITHUB_REF_NAME: npm install adds the C library for the platform (@pqc-agility/pqc-agility-<platform>), built from the Rust release archives after checking their SHA-256 against native.json."

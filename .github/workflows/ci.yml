@@ -95,3 +95,56 @@ jobs:
             macOS) export PQCA_LIBRARY="$GITHUB_WORKSPACE/rust/target/debug/libpqc_agility.dylib" ;;
           esac
           npm test
+
+  installs-with-the-core:
+    # What a user gets from npm: the package and its platform package, packed from this commit
+    # (the platform package from the Rust release named in native.json, SHA-256 checked), installed
+    # into an empty project with no install scripts, then loaded with nothing set.
+    name: npm install brings the core (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux glibc x64, os: ubuntu-24.04 }
+          - { name: Linux musl x64 (Alpine), os: ubuntu-24.04, alpine: true }
+          - { name: macOS arm64, os: macos-latest }
+          - { name: Windows x64, os: windows-latest }
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.15.0"
+      - name: Pack the package and this platform's package
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MUSL: ${{ matrix.alpine && 'true' || 'false' }}
+        run: |
+          plat=$(node --input-type=module -e "import { platform } from './src/platforms.js'; console.log(platform(process.platform, process.arch, $MUSL))")
+          release=$(jq -r .release native.json)
+          mkdir -p "$RUNNER_TEMP/archives" "$RUNNER_TEMP/packs"
+          gh release download "$release" -R pqc-agility/pqc-agility-rust \
+            --pattern "pqc-agility-c-${release#v}-$plat.tar.gz" --dir "$RUNNER_TEMP/archives"
+          node scripts/platform-packages.js "$RUNNER_TEMP/archives" "$RUNNER_TEMP/platforms" "$plat"
+          npm pack --silent --pack-destination "$RUNNER_TEMP/packs"
+          for d in "$RUNNER_TEMP"/platforms/*/; do (cd "$d" && npm pack --silent --pack-destination "$RUNNER_TEMP/packs"); done
+          ls -l "$RUNNER_TEMP/packs"
+      - name: Install into an empty project and load the core
+        if: ${{ !matrix.alpine }}
+        shell: bash
+        run: |
+          unset PQCA_LIBRARY
+          mkdir "$RUNNER_TEMP/app" && cd "$RUNNER_TEMP/app" && npm init -y >/dev/null
+          npm install --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP"/packs/*.tgz
+          node --input-type=module -e 'import { version } from "@pqc-agility/pqc-agility"; console.log("core", version())'
+      - name: Install into an empty project and load the core (Alpine container)
+        if: ${{ matrix.alpine }}
+        run: |
+          # node:26.15.0-alpine, built 2026-12-16
+          docker run --rm -v "$RUNNER_TEMP/packs:/packs:ro" node:26.15.0-alpine@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3 sh -ec '
+            mkdir /app && cd /app && npm init -y >/dev/null
+            npm install --ignore-scripts --no-audit --no-fund /packs/*.tgz
+            node --input-type=module -e "import { version } from \"@pqc-agility/pqc-agility\"; console.log(\"core\", version())"'

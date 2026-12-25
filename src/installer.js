@@ -5,42 +5,22 @@
 // platform. An archive with another hash is never unpacked.
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { PqcaError } from "./errors.js";
+import { PLATFORMS, platform } from "./platforms.js";
+
+export { platform };
 
 const RELEASES = "https://github.com/pqc-agility/pqc-agility-rust/releases/download/";
 const MAX_BYTES = 64 * 1024 * 1024;
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-/** Alpine Linux and others with musl instead of glibc. */
-function isMusl() {
-  const header = process.report?.getReport?.().header;
-  if (header && "glibcVersionRuntime" in header) return false;
-  try {
-    return readdirSync("/lib").some((f) => f.startsWith("ld-musl-"));
-  } catch {
-    return false;
-  }
-}
-
-/** The release name of a platform, such as `x86_64-linux-gnu`; by default, of this one. */
-export function platform(os = process.platform, arch = process.arch, musl = null) {
-  const a = { x64: "x86_64", arm64: "aarch64" }[arch];
-  const o = { linux: (musl ?? isMusl()) ? "linux-musl" : "linux-gnu", darwin: "macos", win32: "windows" }[os];
-  if (!a || !o || (o === "windows" && a !== "x86_64")) {
-    throw new PqcaError("unsupported_platform", `there is no library for ${os} ${arch}; build it and set PQCA_LIBRARY`);
-  }
-  return `${a}-${o}`;
-}
-
 function fileName(plat) {
-  if (plat.endsWith("windows")) return "pqc_agility.dll";
-  if (plat.endsWith("macos")) return "libpqc_agility.dylib";
-  return "libpqc_agility.so";
+  return PLATFORMS[plat].file;
 }
 
 export class Installer {

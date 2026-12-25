@@ -49,12 +49,21 @@ its own copies.
 
 ## The native library
 
-`npx pqca-install` downloads the C library for this platform from the Rust core's GitHub release
-named in `native.json`, checks its SHA-256 against the value there, and places it in the
-package's `lib/native` folder. An archive with another hash is never unpacked. Without network
-access, download the archive another way and run `npx pqca-install --from <file>`;
-`npx pqca-install --url` prints the address and the expected SHA-256. `PQCA_LIBRARY` points the
-package at a library somewhere else (for example one you built).
+The cryptography is done by the Rust core's C library, which comes with the package: `npm install`
+adds the package for this platform (for example `@pqc-agility/pqc-agility-linux-x64-gnu`), and
+npm installs only the one that matches the machine. Each was built in the release workflow from
+the Rust core's release archive named in `native.json`, after checking the archive's SHA-256
+against the value there, and is published with provenance like this package. No install scripts
+run.
+
+Where optional dependencies are left out (`--omit=optional`), or npm cannot reach the platform
+package, `npx pqca-install` downloads the archive from the Rust core's GitHub release instead,
+checks its SHA-256 against `native.json`, and places the library in the package's `lib/native`
+folder; an archive with another hash is never unpacked. Without network access, download the
+archive another way and run `npx pqca-install --from <file>`; `npx pqca-install --url` prints the
+address and the expected SHA-256. `PQCA_LIBRARY` points the package at a library somewhere else
+(for example one you built). The package looks in that order: `PQCA_LIBRARY`, `lib/native`, the
+platform package.
 
 Platforms: Linux (glibc and musl) on x86-64 and ARM64, macOS on x86-64 and ARM64, Windows on
 x86-64. The package needs a library with C ABI 2 and refuses another when it loads; a method whose

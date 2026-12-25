@@ -5,9 +5,11 @@
 // pqca_string_free, which wipes them (responses may hold plaintext).
 
 import { existsSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import koffi from "koffi";
+import { PLATFORMS, packageName, platform } from "./platforms.js";
 
 /** The C ABI major version this package is written for (PQCA_ABI_MAJOR in the header). */
 export const ABI_MAJOR = 2;
@@ -65,14 +67,42 @@ function libraryName() {
   return "libpqc_agility.so";
 }
 
-/** The library path: PQCA_LIBRARY if set, else the one pqca-install placed in this package. */
+/** The library in this platform's package (installed with this one by npm), or null. */
+function fromPlatformPackage() {
+  let plat;
+  try {
+    plat = platform();
+  } catch {
+    return null;
+  }
+  try {
+    const manifest = createRequire(import.meta.url).resolve(`${packageName(plat)}/package.json`);
+    const path = join(dirname(manifest), "lib", PLATFORMS[plat].file);
+    return existsSync(path) ? path : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The library path: PQCA_LIBRARY if set; else one pqca-install placed in this package (offline
+ * installs); else the one in this platform's package, which npm installs with this package.
+ */
 export function locate() {
   const explicit = process.env.PQCA_LIBRARY;
   if (explicit) return explicit;
   const installed = join(dirname(fileURLToPath(import.meta.url)), "..", "lib", "native", libraryName());
   if (existsSync(installed)) return installed;
+  const packaged = fromPlatformPackage();
+  if (packaged) return packaged;
+  let expected = "";
+  try {
+    expected = ` (npm installs ${packageName(platform())} with this package; it is missing, for example after --omit=optional or --no-optional)`;
+  } catch {
+    expected = " (there is no prebuilt library for this platform)";
+  }
   throw new Error(
-    `PQC Agility library not found: run "npx pqca-install", or set PQCA_LIBRARY to ${libraryName()}`,
+    `PQC Agility library not found${expected}: reinstall, run "npx pqca-install", or set PQCA_LIBRARY to ${libraryName()}`,
   );
 }
 
