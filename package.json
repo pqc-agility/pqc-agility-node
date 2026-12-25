@@ -40,7 +40,7 @@
     "crypto-agility"
   ],
   "scripts": {
-    "test": "node --test tests/",
+    "test": "node --test \"tests/*.test.js\"",
     "check-types": "tsc -p tsconfig.json"
   },
   "dependencies": {
