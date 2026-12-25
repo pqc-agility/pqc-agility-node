@@ -3,8 +3,8 @@ name: release
 # Publishes a version: pushing the tag v<version> from a commit on main whose CI passed. The
 # version is the one of the Rust core that native.json and the submodule name. Publishing waits
 # for approval in the npm environment and carries provenance (a signed statement of the commit
-# and workflow that built the package). The first version uses the NPM_TOKEN secret of that
-# environment; later ones use npm trusted publishing, with no token.
+# and workflow that built the package). npm trusted publishing: npm accepts this workflow's
+# short-lived OIDC identity for the npm environment; no token is stored anywhere.
 
 on:
   push:
@@ -63,8 +63,6 @@ jobs:
       - name: The files that go into the package
         run: npm pack --dry-run
       - name: Publish
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           tag=latest
           case "$GITHUB_REF_NAME" in *-*) tag=beta;; esac
