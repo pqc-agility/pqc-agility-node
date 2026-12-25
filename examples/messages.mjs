@@ -12,7 +12,7 @@
 // Run: examples/run.sh messages (see the README).
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { Actor, Engine, PqcaError, Provisioning } from "pqc-agility";
+import { Actor, Engine, PqcaError, Provisioning } from "@pqc-agility/pqc-agility";
 
 const ENDPOINT = "POST /v1/payments";
 const config = JSON.parse(await readFile(configFile(), "utf8"));

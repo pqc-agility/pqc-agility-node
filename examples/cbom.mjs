@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Actor, Provisioning } from "pqc-agility";
+import { Actor, Provisioning } from "@pqc-agility/pqc-agility";
 
 const config = JSON.parse(await readFile(configFile(), "utf8"));
 const org = newId();

@@ -31,7 +31,7 @@ function configureStacks() {
   if (c.sync_stack_size < MIN_STACK_BYTES || c.async_stack_size < MIN_STACK_BYTES) {
     throw new Error(
       `Koffi's native call stacks are too small for the PQC Agility library (sync ${c.sync_stack_size}, ` +
-        `async ${c.async_stack_size} bytes; at least ${MIN_STACK_BYTES} needed): import pqc-agility before ` +
+        `async ${c.async_stack_size} bytes; at least ${MIN_STACK_BYTES} needed): import @pqc-agility/pqc-agility before ` +
         "any other package makes Koffi calls, or set koffi.config sync_stack_size and async_stack_size first",
     );
   }

@@ -1,5 +1,5 @@
 {
-  "name": "pqc-agility",
+  "name": "@pqc-agility/pqc-agility",
   "version": "0.1.0-beta.6",
   "description": "PQC Agility for Node.js: post-quantum field, file and message protection with policy-driven algorithm changes, over the PQC Agility C library.",
   "license": "Apache-2.0",

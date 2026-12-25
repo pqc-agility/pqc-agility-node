@@ -13,7 +13,7 @@
 // Run: examples/run.sh fields (see the README).
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { Actor, Engine, PqcaError, Provisioning } from "pqc-agility";
+import { Actor, Engine, PqcaError, Provisioning } from "@pqc-agility/pqc-agility";
 
 const config = JSON.parse(await readFile(configFile(), "utf8"));
 const org = newId(); // the tenant

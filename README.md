@@ -27,7 +27,7 @@ Every handle takes a deployment configuration
 throw `PqcaError` with a `reason` code and no secrets.
 
 ```js
-import { Engine } from "pqc-agility";
+import { Engine } from "@pqc-agility/pqc-agility";
 
 await using engine = await Engine.open(config);
 const stored = await engine.protectField("customers", "email", [rowId], "alice@example.com", { orgId });
@@ -63,7 +63,7 @@ operation the loaded library lacks fails with reason `unsupported`.
 **Native call stacks.** Koffi runs each native call on a stack it allocates. The library needed
 between 128 and 256 KiB in our tests, more than Koffi's default of 128 KiB for asynchronous
 calls, so this package sets 8 MiB for every call (reserved memory; only what a call touches is
-used). Koffi accepts this setting only before its first call: import `pqc-agility` before any
+used). Koffi accepts this setting only before its first call: import `@pqc-agility/pqc-agility` before any
 other package uses Koffi, or the import fails with a message saying so.
 
 ## Examples

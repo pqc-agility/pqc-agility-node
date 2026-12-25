@@ -6,7 +6,7 @@
 // algorithm protected each value, and rotation.
 //
 // Run: examples/run.sh core (no database needed).
-import { Core } from "pqc-agility";
+import { Core } from "@pqc-agility/pqc-agility";
 
 using core = new Core({ config_version: 1, profile: "development", io: "native" });
 

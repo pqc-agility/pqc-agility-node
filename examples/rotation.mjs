@@ -22,7 +22,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import pg from "pg";
-import { Actor, Engine, PqcaError, Provisioning } from "pqc-agility";
+import { Actor, Engine, PqcaError, Provisioning } from "@pqc-agility/pqc-agility";
 
 const TABLE = "customers_example";
 const EMAILS = ["alice@example.com", "bob@example.com", "chen@example.com", "dana@example.com", "eve@example.com"];

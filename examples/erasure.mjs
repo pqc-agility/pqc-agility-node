@@ -16,7 +16,7 @@
 // Run: examples/run.sh erasure (see the README).
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { Actor, Engine, Erasure, PqcaError, Provisioning } from "pqc-agility";
+import { Actor, Engine, Erasure, PqcaError, Provisioning } from "@pqc-agility/pqc-agility";
 
 const config = JSON.parse(await readFile(configFile(), "utf8"));
 config.cache = { key_ttl_seconds: 0 };

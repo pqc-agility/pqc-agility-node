@@ -7,7 +7,7 @@ import { mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Core, PqcaError } from "pqc-agility";
+import { Core, PqcaError } from "@pqc-agility/pqc-agility";
 
 using core = new Core({ config_version: 1, profile: "development", io: "native" });
 // One key version's keys, as the application's secrets store would hold them.
