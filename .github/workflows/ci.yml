@@ -104,19 +104,14 @@ jobs:
     # What a user gets from npm: the package and its platform package, packed from this commit
     # (the platform package from the Rust release named in native.json, SHA-256 checked), installed
     # into an empty project with no install scripts, then loaded with nothing set.
-    name: npm install brings the core (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
+    name: npm install brings the core (${{ matrix.p.name }})
+    runs-on: ${{ matrix.p.os }}
     strategy:
       fail-fast: false
       matrix:
-        # A base key, so that exclude can name it (exclude cannot remove an include-only entry).
-        platform: [glibc, musl, macos, windows]
-        include:
-          - { platform: glibc, name: Linux glibc x64, os: ubuntu-24.04 }
-          - { platform: musl, name: Linux musl x64 (Alpine), os: ubuntu-24.04, alpine: true }
-          - { platform: macos, name: macOS arm64, os: macos-latest }
-          - { platform: windows, name: Windows x64, os: windows-latest }
-        exclude: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[]' || '[{"platform":"macos"}]') }}
+        # The whole list is chosen by event: macOS only in runs started by hand. (An exclude does
+        # not help here: include adds an excluded entry back.)
+        p: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[{"name":"Linux glibc x64","os":"ubuntu-24.04"},{"name":"Linux musl x64 (Alpine)","os":"ubuntu-24.04","alpine":true},{"name":"macOS arm64","os":"macos-latest"},{"name":"Windows x64","os":"windows-latest"}]' || '[{"name":"Linux glibc x64","os":"ubuntu-24.04"},{"name":"Linux musl x64 (Alpine)","os":"ubuntu-24.04","alpine":true},{"name":"Windows x64","os":"windows-latest"}]') }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -128,7 +123,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          MUSL: ${{ matrix.alpine && 'true' || 'false' }}
+          MUSL: ${{ matrix.p.alpine && 'true' || 'false' }}
         run: |
           plat=$(node --input-type=module -e "import { platform } from './src/platforms.js'; console.log(platform(process.platform, process.arch, $MUSL))")
           release=$(jq -r .release native.json)
@@ -140,7 +135,7 @@ jobs:
           for d in "$RUNNER_TEMP"/platforms/*/; do (cd "$d" && npm pack --silent --pack-destination "$RUNNER_TEMP/packs"); done
           ls -l "$RUNNER_TEMP/packs"
       - name: Install into an empty project and load the core
-        if: ${{ !matrix.alpine }}
+        if: ${{ !matrix.p.alpine }}
         shell: bash
         run: |
           unset PQCA_LIBRARY
@@ -148,7 +143,7 @@ jobs:
           npm install --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP"/packs/*.tgz
           node --input-type=module -e 'import { version } from "@pqc-agility/pqc-agility"; console.log("core", version())'
       - name: Install into an empty project and load the core (Alpine container)
-        if: ${{ matrix.alpine }}
+        if: ${{ matrix.p.alpine }}
         run: |
           # node:26.15.0-alpine, built 2026-12-16
           docker run --rm -v "$RUNNER_TEMP/packs:/packs:ro" node:26.15.0-alpine@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3 sh -ec '
