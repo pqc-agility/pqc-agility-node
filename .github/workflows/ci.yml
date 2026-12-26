@@ -109,12 +109,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # A base key, so that exclude can name it (exclude cannot remove an include-only entry).
+        platform: [glibc, musl, macos, windows]
         include:
-          - { name: Linux glibc x64, os: ubuntu-24.04 }
-          - { name: Linux musl x64 (Alpine), os: ubuntu-24.04, alpine: true }
-          - { name: macOS arm64, os: macos-latest }
-          - { name: Windows x64, os: windows-latest }
-        exclude: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[]' || '[{"os":"macos-latest"}]') }}
+          - { platform: glibc, name: Linux glibc x64, os: ubuntu-24.04 }
+          - { platform: musl, name: Linux musl x64 (Alpine), os: ubuntu-24.04, alpine: true }
+          - { platform: macos, name: macOS arm64, os: macos-latest }
+          - { platform: windows, name: Windows x64, os: windows-latest }
+        exclude: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[]' || '[{"platform":"macos"}]') }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
