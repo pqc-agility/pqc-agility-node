@@ -19,7 +19,10 @@ function openCore() {
 function rustReads(core, text) {
   const resp = [null];
   const err = [null];
-  const code = lib.core.call(core, cstr("digest"), cstr(text), resp, err);
+  // The text as raw bytes, past cstr's NUL check, to see what the core reads.
+  const raw = Buffer.alloc(Buffer.byteLength(text, "utf8") + 1);
+  raw.write(text, 0, "utf8");
+  const code = lib.core.call(core, cstr("digest"), raw, resp, err);
   take(resp[0]);
   if (code === 0) return "ok";
   const e = JSON.parse(take(err[0]));

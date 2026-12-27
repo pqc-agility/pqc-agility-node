@@ -9,6 +9,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import koffi from "koffi";
+import { PqcaError } from "./errors.js";
 import { PLATFORMS, packageName, platform } from "./platforms.js";
 
 /** The C ABI major version this package is written for (PQCA_ABI_MAJOR in the header). */
@@ -146,6 +147,8 @@ export function take(ptr) {
 
 /** A NUL-terminated UTF-8 copy of text, for one call; wipe it with buffer.fill(0) afterwards. */
 export function cstr(text) {
+  // The library reads a C string only up to its first NUL: refuse rather than cut the text short.
+  if (text.includes("\0")) throw new PqcaError("invalid_request", "text contains a NUL character");
   const n = Buffer.byteLength(text, "utf8");
   const b = Buffer.alloc(n + 1);
   b.write(text, 0, n, "utf8");

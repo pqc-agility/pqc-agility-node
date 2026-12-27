@@ -25,6 +25,19 @@
 import { PqcaError } from "./errors.js";
 import { lib, take, cstr } from "./ffi.js";
 
+/**
+ * A request as JSON. JSON has no NaN or Infinity: JSON.stringify would write null instead and so
+ * change the request silently, so such numbers are refused, as the Rust core refuses them.
+ */
+function toJson(value) {
+  return JSON.stringify(value, (_key, v) => {
+    if (typeof v === "number" && !Number.isFinite(v)) {
+      throw new PqcaError("invalid_request", "a number in the request is NaN or infinite");
+    }
+    return v;
+  });
+}
+
 export { PqcaError };
 
 
@@ -114,7 +127,7 @@ class Handle {
   /** @internal */
   static _openSync(config) {
     const kind = this.kind;
-    const cfg = cstr(JSON.stringify(config));
+    const cfg = cstr(toJson(config));
     const out = [null];
     const err = [null];
     try {
@@ -129,7 +142,7 @@ class Handle {
   /** @internal */
   static async _openAsync(config) {
     const kind = this.kind;
-    const cfg = cstr(JSON.stringify(config));
+    const cfg = cstr(toJson(config));
     const out = [null];
     const err = [null];
     await slot();
@@ -174,7 +187,7 @@ class Handle {
   #rawSync(handle, operation, request) {
     const kind = this.constructor.kind;
     const op = cstr(operation);
-    const req = cstr(JSON.stringify(request));
+    const req = cstr(toJson(request));
     const resp = [null];
     const err = [null];
     try {
@@ -193,7 +206,7 @@ class Handle {
   async #rawAsync(handle, operation, request) {
     const kind = this.constructor.kind;
     const op = cstr(operation);
-    const req = cstr(JSON.stringify(request));
+    const req = cstr(toJson(request));
     const resp = [null];
     const err = [null];
     await slot();
