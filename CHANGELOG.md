@@ -24,6 +24,8 @@ says what to check when you update. Changes in the Rust core itself are in its
 
 ### Added
 - Tests run the shared suite `binding-requests-v1` from the specification.
+- Tested in web applications: Express and Fastify with several `cluster` workers, and `Core` in
+  worker threads.
 
 ## [0.1.0-beta.7] - 2026-12-26
 
