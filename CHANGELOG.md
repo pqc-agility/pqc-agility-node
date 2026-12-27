@@ -1,0 +1,43 @@
+# Changelog
+
+Changes that matter to applications using this package. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
+[Semantic Versioning](https://semver.org/). Before 1.0, a beta may change behaviour: each entry
+says what to check when you update. Changes in the Rust core itself are in its
+[changelog](https://github.com/pqc-agility/pqc-agility-rust/blob/main/CHANGELOG.md).
+
+## [Unreleased]
+
+### Changed
+- **Requests the package refuses before a call follow the C ABI contract** (interface contracts,
+  Section 4.6), with the same reasons and messages as every other language package:
+  - NaN, infinity, BigInt, Map, Set, functions, other class instances and text with a lone
+    surrogate are `PqcaError` with `invalid_request`, "a value in the request has no JSON form"
+    (BigInt was a `TypeError`; a Map was sent as `{}`);
+  - more than 127 nested arrays or objects are `invalid_request`, "the request is nested more than
+    127 levels";
+  - text containing a NUL character, where the library reads a C string, is `invalid_request`,
+    "text contains a NUL character".
+
+  **Check:** code that caught `TypeError` from calls, or compared error messages; compare `reason`
+  instead.
+
+### Added
+- Tests run the shared suite `binding-requests-v1` from the specification.
+
+## [0.1.0-beta.7] - 2026-12-26
+
+### Changed
+- **`npm install` brings the Rust core:** one package per platform
+  (`@pqc-agility/pqc-agility-<platform>`), built from the Rust release archives after checking
+  their SHA-256. No download at install time.
+- The Rust core at 0.1.0-beta.7 (see its changelog).
+- Published with npm trusted publishing, with provenance.
+
+## [0.1.0-beta.6] - 2026-12-25
+
+First release on npm.
+
+[Unreleased]: https://github.com/pqc-agility/pqc-agility-node/compare/v0.1.0-beta.7...HEAD
+[0.1.0-beta.7]: https://github.com/pqc-agility/pqc-agility-node/compare/v0.1.0-beta.6...v0.1.0-beta.7
+[0.1.0-beta.6]: https://github.com/pqc-agility/pqc-agility-node/releases/tag/v0.1.0-beta.6
