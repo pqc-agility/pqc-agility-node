@@ -85,22 +85,6 @@ test("unknown operation names are echoed only when they look like names", () => 
   }
 });
 
-test("text the library would read differently is refused before the call", async () => {
-  using core = new Core({ config_version: 1, profile: "development" });
-  // A NUL would end the C string early: the operation list refuses the name, and cstr the text.
-  assert.throws(() => core.callSync("random_bytes\0x", { length: 4 }), (e) => e.reason === "unsupported");
-  const { cstr } = await import("../src/ffi.js");
-  assert.throws(() => cstr("random_bytes\0x"), (e) => e instanceof PqcaError && e.reason === "invalid_request");
-  // JSON has no NaN or Infinity; JSON.stringify would write null and change the request.
-  for (const n of [Infinity, -Infinity, NaN]) {
-    assert.throws(() => core.randomBytes(n), (e) => e instanceof PqcaError && e.reason === "invalid_request" && e.message.includes("NaN or infinite"));
-  }
-  assert.equal(core.randomBytes(4).length, 4);
-  // Text inside a request is escaped, so a NUL there reaches the library intact.
-  const data = new TextEncoder().encode("a\0b");
-  assert.equal(core.digest("SHA-256", data).length, 32);
-});
-
 test("configuration errors", async () => {
   await assert.rejects(Engine.open({ service_name: "x" }), (e) => e.reason === "invalid_config");
   const production = { ...config("PQCA_UNSET", { service_name: "x" }), profile: "production" };

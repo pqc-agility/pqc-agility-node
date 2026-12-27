@@ -25,17 +25,57 @@
 import { PqcaError } from "./errors.js";
 import { lib, take, cstr } from "./ffi.js";
 
+/** The deepest nesting of objects and arrays the core reads (interface contracts, Section 4.6). */
+const MAX_DEPTH = 127;
+const NO_JSON_FORM = "a value in the request has no JSON form";
+
 /**
- * A request as JSON. JSON has no NaN or Infinity: JSON.stringify would write null instead and so
- * change the request silently, so such numbers are refused, as the Rust core refuses them.
+ * Checks a request against the adapter's refusals 3 and 4 (interface contracts, Section 4.6):
+ * values with no JSON form the core accepts, and nesting past 127 levels. JSON.stringify would
+ * otherwise change such values silently (NaN and Infinity become null, a Map becomes {}).
+ * `undefined` in an object means an absent field, as JSON.stringify treats it.
  */
-function toJson(value) {
-  return JSON.stringify(value, (_key, v) => {
-    if (typeof v === "number" && !Number.isFinite(v)) {
-      throw new PqcaError("invalid_request", "a number in the request is NaN or infinite");
+function check(v, depth) {
+  // A value that writes itself (toJSON, such as Actor or Date) is checked as what it writes.
+  if (v !== null && typeof v === "object" && typeof v.toJSON === "function") v = v.toJSON();
+  switch (typeof v) {
+    case "string":
+      if (!v.isWellFormed()) throw new PqcaError("invalid_request", NO_JSON_FORM);
+      return;
+    case "number":
+      if (!Number.isFinite(v)) throw new PqcaError("invalid_request", NO_JSON_FORM);
+      return;
+    case "boolean":
+      return;
+    case "object": {
+      if (v === null) return;
+      const array = Array.isArray(v);
+      const proto = Object.getPrototypeOf(v);
+      if (!array && proto !== Object.prototype && proto !== null) throw new PqcaError("invalid_request", NO_JSON_FORM);
+      if (depth + 1 > MAX_DEPTH) throw new PqcaError("invalid_request", "the request is nested more than 127 levels");
+      if (array) {
+        for (const x of v) {
+          if (x === undefined) throw new PqcaError("invalid_request", NO_JSON_FORM);
+          check(x, depth + 1);
+        }
+      } else {
+        for (const [k, x] of Object.entries(v)) {
+          if (!k.isWellFormed()) throw new PqcaError("invalid_request", NO_JSON_FORM);
+          if (x !== undefined) check(x, depth + 1);
+        }
+      }
+      return;
     }
-    return v;
-  });
+    default:
+      // bigint, symbol, function, undefined
+      throw new PqcaError("invalid_request", NO_JSON_FORM);
+  }
+}
+
+/** A request (or configuration) as JSON, after the adapter's checks. */
+function toJson(value) {
+  check(value, 0);
+  return JSON.stringify(value);
 }
 
 export { PqcaError };
