@@ -84,14 +84,14 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          tag=latest
-          case "$GITHUB_REF_NAME" in *-*) tag=beta;; esac
+          # Every release is npm's latest, betas included: the project stays in beta until 1.0,
+          # and `npm install @pqc-agility/pqc-agility` should give the newest release.
           for dir in "$RUNNER_TEMP"/platforms/*/; do
             name=$(jq -r .name "$dir/package.json"); version=$(jq -r .version "$dir/package.json")
             if npm view "$name@$version" version >/dev/null 2>&1; then
               echo "$name@$version is already on npm"; continue
             fi
-            (cd "$dir" && npm pack --dry-run && npm publish --provenance --access public --tag "$tag")
+            (cd "$dir" && npm pack --dry-run && npm publish --provenance --access public --tag latest)
           done
       - name: Name the platform packages as optionalDependencies
         run: node scripts/platform-packages.js --optional-dependencies
@@ -99,9 +99,7 @@ jobs:
         run: npm pack --dry-run
       - name: Publish
         run: |
-          tag=latest
-          case "$GITHUB_REF_NAME" in *-*) tag=beta;; esac
-          npm publish --provenance --access public --tag "$tag"
+          npm publish --provenance --access public --tag latest
 
   github-release:
     name: GitHub release
@@ -115,6 +113,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           pre=$(case "$GITHUB_REF_NAME" in *-*) echo --prerelease;; esac)
-          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --verify-tag $pre \
+          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --verify-tag ${pre:+"$pre"} \
             --title "PQC Agility for Node.js $GITHUB_REF_NAME" \
             --notes "On npm as @pqc-agility/pqc-agility, with the Rust core $GITHUB_REF_NAME: npm install adds the C library for the platform (@pqc-agility/pqc-agility-<platform>), built from the Rust release archives after checking their SHA-256 against native.json."
