@@ -182,6 +182,10 @@ class Handle {
   /** @internal */
   static async _openAsync(config) {
     const kind = this.kind;
+    if (kind === "engine" && config && typeof config === "object" && !("language_runtime" in config)) {
+      // The engine records the runtime in the provider inventory (the CBOM's modules).
+      config = { ...config, language_runtime: `Node.js ${process.versions.node}` };
+    }
     const cfg = cstr(toJson(config));
     const out = [null];
     const err = [null];
