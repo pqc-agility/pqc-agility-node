@@ -67,6 +67,7 @@ export class Engine extends Handle {
     sessionId?: string; streamId?: number | bigint; sequence?: number | bigint;
   }): Promise<string>;
   openWire(envelope: string, channel: string, orgId: string, options?: { endpoint?: string }): Promise<Json & { payload: Buffer; sender_org_id: string; message_id: string }>;
+  /** This organization's public keys of a key version, to give to partners; each key carries its `fingerprint` (SHA-256, 64 lowercase hex characters) to read to them over a second channel. */
   publicKeys(keyLabel: string, keyVersion: number, options?: { orgId?: string }): Promise<Json>;
   invalidateCounterparty(counterpartyId: string): Promise<void>;
   clearWireCache(): Promise<void>;
@@ -102,6 +103,7 @@ export class Provisioning extends Handle {
   changeKeyStatus(keyLabel: string, keyVersion: number, status: string, reason: string, actor: Actor, options?: { orgId?: string }): Promise<void>;
   registerCounterparty(partnerOrgId: string, displayName: string, actor: Actor, options?: { orgId?: string }): Promise<string>;
   setCounterpartyStatus(counterpartyId: string, status: string, reason: string, actor: Actor): Promise<void>;
+  /** Registers a partner's public keys, as publicKeys returns them; a key with a `fingerprint` is checked against it (`fingerprint_mismatch` if it differs). */
   importCounterpartyKeys(counterpartyId: string, keyLabel: string, keyVersion: number, actor: Actor, keys?: { encryption?: Json; signature?: Json }): Promise<void>;
   upsertWireChannelPolicy(actor: Actor, policy: Json): Promise<void>;
   upsertFieldPolicy(actor: Actor, policy: Json): Promise<void>;
