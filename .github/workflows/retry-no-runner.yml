@@ -5,7 +5,7 @@ name: retry-no-runner
 # out no code and reads nothing from the run but its job ids and their annotations.
 on:
   workflow_run: # zizmor: ignore[dangerous-triggers] limited to this repository's own runs below
-    workflows: [ci]
+    workflows: [ci, release]
     types: [completed]
 
 permissions: {}

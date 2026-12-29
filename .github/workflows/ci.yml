@@ -1,12 +1,18 @@
 name: ci
 
-# macOS runs only when ci is started by hand (GitHub's free macOS runners are scarce); a release
-# requires such a run, on every platform, for the tagged commit.
+# macOS runs only when ci is started by hand (GitHub's free macOS runners are scarce), or when the
+# release workflow calls it with macos_only for the tagged commit (the other jobs passed on main).
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      macos_only:
+        description: Only the macOS jobs (the release, after the push run passed on every other system)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,6 +23,7 @@ env:
 jobs:
   linux:
     name: Node.js ${{ matrix.node }} over the C ABI (PostgreSQL 19 over TLS)
+    if: ${{ !inputs.macos_only }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -92,7 +99,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
-        exclude: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[]' || '[{"os":"macos-latest"}]') }}
+        exclude: ${{ fromJSON(inputs.macos_only && '[{"os":"windows-latest"}]' || (github.event_name == 'workflow_dispatch' && '[]' || '[{"os":"macos-latest"}]')) }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -125,9 +132,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The whole list is chosen by event: macOS only in runs started by hand. (An exclude does
-        # not help here: include adds an excluded entry back.)
-        p: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[{"name":"Linux glibc x64","os":"ubuntu-24.04"},{"name":"Linux musl x64 (Alpine)","os":"ubuntu-24.04","alpine":true},{"name":"macOS arm64","os":"macos-latest"},{"name":"Windows x64","os":"windows-latest"}]' || '[{"name":"Linux glibc x64","os":"ubuntu-24.04"},{"name":"Linux musl x64 (Alpine)","os":"ubuntu-24.04","alpine":true},{"name":"Windows x64","os":"windows-latest"}]') }}
+        # The whole list is chosen by event: macOS only in runs started by hand or by the release
+        # (macos_only). (An exclude does not help here: include adds an excluded entry back.)
+        p: ${{ fromJSON(inputs.macos_only && '[{"name":"macOS arm64","os":"macos-latest"}]' || (github.event_name == 'workflow_dispatch' && '[{"name":"Linux glibc x64","os":"ubuntu-24.04"},{"name":"Linux musl x64 (Alpine)","os":"ubuntu-24.04","alpine":true},{"name":"macOS arm64","os":"macos-latest"},{"name":"Windows x64","os":"windows-latest"}]' || '[{"name":"Linux glibc x64","os":"ubuntu-24.04"},{"name":"Linux musl x64 (Alpine)","os":"ubuntu-24.04","alpine":true},{"name":"Windows x64","os":"windows-latest"}]')) }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
