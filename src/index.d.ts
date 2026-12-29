@@ -161,7 +161,7 @@ export class Core extends Handle {
   protectLogField(keysId: string, logStream: string, fieldName: string, logEventId: string, plaintext: Bytes): Json;
   openLogField(keysId: string, logStream: string, fieldName: string, logEventId: string, value: Json): Buffer;
   sealFile(keysId: string, fileId: string, src: AsyncIterable<Uint8Array | string>, dst: ByteSink, options?: { chunkSize?: number }): Promise<Json>;
-  openFile(keysId: string, src: RandomAccessSource, dst: ByteSink): Promise<number>;
+  openFile(keysId: string, src: RandomAccessSource, dst: ByteSink, options?: { fileId?: string }): Promise<number>;
   protectSubjectField(keysId: string, table: string, column: string, recordPk: readonly string[], dataSubjectId: string, subjectKeyId: string, subjectKey: Uint8Array, plaintext: Bytes, options?: { normalizedForIndex?: string }): Json;
   verifySubjectField(keysId: string, table: string, column: string, recordPk: readonly string[], dataSubjectId: string, subjectKeyId: string, value: Json): string;
   decryptSubjectField(verifiedId: string, subjectKey: Uint8Array): Buffer;

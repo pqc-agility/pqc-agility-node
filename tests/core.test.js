@@ -131,6 +131,38 @@ test("files: sealed from a stream, opened from a file, changes refused", async (
   });
 });
 
+test("files: with fileId, only that file opens; another valid file writes nothing", async () => {
+  using core = new Core(CORE);
+  const keys = core.importFieldKeys(...fieldKeys("docs"));
+  await withDir(async (dir) => {
+    const ids = [uuid7(), uuid7()];
+    for (const [i, id] of ids.entries()) {
+      await using dst = await open(join(dir, `f${i}`), "w");
+      await core.sealFile(keys, id, Readable.from([randomBytes(5000 + i)]), dst, { chunkSize: 4096 });
+    }
+    {
+      await using src = await open(join(dir, "f0"), "r");
+      const written = [];
+      assert.equal(await core.openFile(keys, src, { write: (b) => written.push(b) }, { fileId: ids[0] }), 5000);
+    }
+    await using src = await open(join(dir, "f1"), "r");
+    const written = [];
+    await assert.rejects(
+      core.openFile(keys, src, { write: (b) => written.push(b) }, { fileId: ids[0] }),
+      (e) => e instanceof PqcaError && e.reason === "context_mismatch",
+    );
+    assert.equal(written.length, 0);
+    // The id in place of the options, or not a string, is refused rather than ignored.
+    for (const bad of [ids[0], { fileId: 7 }, null]) {
+      await assert.rejects(
+        core.openFile(keys, src, { write: (b) => written.push(b) }, bad),
+        (e) => e instanceof PqcaError && e.reason === "invalid_request",
+      );
+    }
+    assert.equal(written.length, 0);
+  });
+});
+
 test("files: short and inconsistent objects are refused before anything is written", async () => {
   using core = new Core(CORE);
   const keys = core.importFieldKeys(...fieldKeys("docs"));

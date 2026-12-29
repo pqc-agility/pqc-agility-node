@@ -907,8 +907,18 @@ export class Core extends Handle {
 
   /** Opens a sealed file: `src` is a FileHandle (fs/promises open; the footer is read first),
    * `dst` a Writable or FileHandle. Every chunk is verified before its plaintext is written.
+   * With `fileId` (the file_id stored with the object's reference), another file, even a valid
+   * one under the same keys, fails with context_mismatch before anything is written.
    * Resolves to the plaintext length. */
-  async openFile(keysId, src, dst) {
+  async openFile(keysId, src, dst, options = {}) {
+    // An id passed in place of the options would otherwise be ignored, and any file opened.
+    if (options === null || typeof options !== "object" || Array.isArray(options)) {
+      throw new PqcaError("invalid_request", "openFile takes its options as an object: { fileId }");
+    }
+    const { fileId } = options;
+    if (fileId !== undefined && typeof fileId !== "string") {
+      throw new PqcaError("invalid_request", "fileId must be a string");
+    }
     const end = (await src.stat()).size;
     if (end < 16) throw new PqcaError("invalid_request", "the sealed object is too short");
     const plen = Number(this.callSync("file_prefix_length", { head_b64: b64(await readAt(src, 0, 8)) }).length);
@@ -916,7 +926,9 @@ export class Core extends Handle {
     if (plen + flen + 8 > end) throw new PqcaError("invalid_request", "the sealed object is truncated");
     const prefix = await readAt(src, 0, plen);
     const footer = await readAt(src, end - 8 - flen, flen);
-    const info = this.callSync("open_file_start", { keys_id: keysId, prefix_b64: b64(prefix), footer_b64: b64(footer) });
+    const request = { keys_id: keysId, prefix_b64: b64(prefix), footer_b64: b64(footer) };
+    if (fileId !== undefined) request.file_id = fileId;
+    const info = this.callSync("open_file_start", request);
     const state = info.file_state_id;
     try {
       for (let index = 0; index < Number(info.chunk_count); index++) {
