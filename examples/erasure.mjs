@@ -61,11 +61,11 @@ async function opens(column, value) {
 }
 
 // ---- A legal hold keeps everything; released, erasure can go ahead
-const held = await erasure.setLegalHold(customer, "Litigation hold LH-12", actor("LH-12"), { orgId: org });
+const hold = await erasure.setLegalHold(customer, "Litigation hold LH-12", actor("LH-12"), { orgId: org });
 let decision = await erasure.requestErasure(customer, "DSR-2026-000", "2026-12-22", actor("DSR-2026-000"), { orgId: org });
-console.log(`legal hold on ${held} keys: erased now ${JSON.stringify(decision.erased)}`);
+console.log(`legal hold ${hold.legalHoldId} on ${hold.keys} keys: erased now ${JSON.stringify(decision.erased)}`);
 await erasure.cancelRequest(decision.request_id, "superseded", actor("DSR-2026-000"));
-await erasure.releaseLegalHold(customer, actor("LH-12"), { orgId: org });
+await erasure.releaseLegalHold(customer, actor("LH-12"), { orgId: org, legalHoldId: hold.legalHoldId });
 
 // ---- The erasure service: retention first, then the customer's request
 const operator = actor("DSR-2026-001");
