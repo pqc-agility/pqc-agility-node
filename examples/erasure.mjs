@@ -62,15 +62,15 @@ async function opens(column, value) {
 
 // ---- A legal hold keeps everything; released, erasure can go ahead
 const hold = await erasure.setLegalHold(customer, "Litigation hold LH-12", actor("LH-12"), { orgId: org });
-let decision = await erasure.requestErasure(customer, "DSR-2026-000", "2026-12-22", actor("DSR-2026-000"), { orgId: org });
+let decision = await erasure.requestErasureAllLabels(customer, "DSR-2026-000", "2026-12-22", actor("DSR-2026-000"), { orgId: org });
 console.log(`legal hold ${hold.legalHoldId} on ${hold.keys} keys: erased now ${JSON.stringify(decision.erased)}`);
 await erasure.cancelRequest(decision.request_id, "superseded", actor("DSR-2026-000"));
-await erasure.releaseLegalHold(customer, actor("LH-12"), { orgId: org, legalHoldId: hold.legalHoldId });
+await erasure.releaseLegalHold(customer, hold.legalHoldId, actor("LH-12"), { orgId: org });
 
 // ---- The erasure service: retention first, then the customer's request
 const operator = actor("DSR-2026-001");
 await erasure.setRetention(customer, "AML record keeping", operator, { orgId: org, keyLabel: "kyc-pii", until: "2031-12-31" });
-decision = await erasure.requestErasure(customer, "DSR-2026-001", "2026-12-22", operator, { orgId: org });
+decision = await erasure.requestErasureAllLabels(customer, "DSR-2026-001", "2026-12-22", operator, { orgId: org });
 console.log(`erased now: ${JSON.stringify(decision.erased)}`);
 for (const d of decision.deferred) console.log(`kept: ${d.key_label} until ${d.until ?? "its retention ends"}`);
 
@@ -84,7 +84,7 @@ console.log(`tax ID: ${await opens("tax_id", taxId)}`);
 // the labels it erased, so the application can clear their blind indexes. A shared database may
 // hold other pending requests, so this example processes only its own: the same request again,
 // dated the first day after the retention ends, returns the existing request and erases the rest.
-const done = await erasure.requestErasure(customer, "DSR-2026-001", "2032-01-01", operator, { orgId: org });
+const done = await erasure.requestErasureAllLabels(customer, "DSR-2026-001", "2032-01-01", operator, { orgId: org });
 console.log(`erased on 2032-01-01: ${JSON.stringify(done.erased)}`);
 const taxNow = await opens("tax_id", taxId);
 console.log(`tax ID: ${taxNow}`);

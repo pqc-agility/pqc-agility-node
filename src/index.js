@@ -808,13 +808,27 @@ export class Erasure extends Handle {
   }
 
   /**
-   * Releases the hold `legalHoldId`, or every open hold of the subject when it is not given. The
-   * keys stay held while another hold is open; otherwise a waiting erasure runs at the next
-   * processDue. Resolves to `{ holdsReleased, keys }` (keys released: 0 while another hold stays
-   * open).
+   * Releases the hold `legalHoldId` (from setLegalHold); to release every open hold of the
+   * subject, call releaseAllLegalHolds. The keys stay held while another hold is open; otherwise a
+   * waiting erasure runs at the next processDue. Resolves to `{ holdsReleased, keys }` (keys
+   * released: 0 while another hold stays open).
    */
-  async releaseLegalHold(dataSubjectId, actor, options) {
-    const { orgId, legalHoldId } = checkOptions("releaseLegalHold", options, ["orgId", "legalHoldId"]);
+  async releaseLegalHold(dataSubjectId, legalHoldId, actor, options) {
+    requireText("releaseLegalHold", "legalHoldId", legalHoldId);
+    const { orgId } = checkOptions("releaseLegalHold", options, ["orgId"]);
+    return this.#releaseHolds(dataSubjectId, legalHoldId, actor, orgId);
+  }
+
+  /**
+   * Releases every open legal hold of the subject, including holds placed before the hold records
+   * existed. Resolves to `{ holdsReleased, keys }`.
+   */
+  async releaseAllLegalHolds(dataSubjectId, actor, options) {
+    const { orgId } = checkOptions("releaseAllLegalHolds", options, ["orgId"]);
+    return this.#releaseHolds(dataSubjectId, undefined, actor, orgId);
+  }
+
+  async #releaseHolds(dataSubjectId, legalHoldId, actor, orgId) {
     const r = await this.call("release_legal_hold", {
       org_id: opt(orgId),
       data_subject_id: dataSubjectId,
@@ -824,9 +838,23 @@ export class Erasure extends Handle {
     return { holdsReleased: Number(r.holds_released), keys: Number(r.keys) };
   }
 
-  /** Requests erasure (no `keyLabel`: every label): erases what nothing keeps, defers the rest. */
-  async requestErasure(dataSubjectId, requestRef, today, actor, options) {
-    const { orgId, keyLabel } = checkOptions("requestErasure", options, ["orgId", "keyLabel"]);
+  /**
+   * Requests erasure of the subject's key `keyLabel`; to erase every label, call
+   * requestErasureAllLabels. Erases what nothing keeps, defers the rest.
+   */
+  async requestErasure(dataSubjectId, keyLabel, requestRef, today, actor, options) {
+    requireText("requestErasure", "keyLabel", keyLabel);
+    const { orgId } = checkOptions("requestErasure", options, ["orgId"]);
+    return this.#requestErasure(dataSubjectId, keyLabel, requestRef, today, actor, orgId);
+  }
+
+  /** Requests erasure of every key of the subject (every label), as requestErasure does for one. */
+  async requestErasureAllLabels(dataSubjectId, requestRef, today, actor, options) {
+    const { orgId } = checkOptions("requestErasureAllLabels", options, ["orgId"]);
+    return this.#requestErasure(dataSubjectId, undefined, requestRef, today, actor, orgId);
+  }
+
+  async #requestErasure(dataSubjectId, keyLabel, requestRef, today, actor, orgId) {
     return this.call("request_erasure", {
       org_id: opt(orgId),
       data_subject_id: dataSubjectId,
@@ -958,6 +986,17 @@ const TEXT_OPTIONS = new Set([
 // Options whose absence widens the call (every label, every open hold): given, they must hold a
 // value, so an undefined variable or a misspelt property read cannot widen it.
 const NARROWING_OPTIONS = new Set(["keyLabel", "legalHoldId"]);
+
+/** A value that narrows a call to one hold or one label: a missing one (`undefined` from a
+ * misspelt property, say) must not turn the call into one over every hold or label. */
+function requireText(name, key, value) {
+  if (typeof value !== "string" || value === "") {
+    throw new PqcaError(
+      "invalid_request",
+      `${name} needs ${key} as a non-empty string; the method for all of them has its own name`,
+    );
+  }
+}
 
 /** Checks the options object of a call (`undefined`: no options). A value passed in its place
  * (a hold id, an org, a key label), a misspelt option name, or a narrowing option set to

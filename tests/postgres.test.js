@@ -23,21 +23,25 @@ describe("with PostgreSQL", { skip }, () => {
     const h1 = await erasure.setLegalHold(subject, "Litigation hold LH-1", actor());
     const h2 = await erasure.setLegalHold(subject, "Regulator hold RH-1", actor());
     assert.notEqual(h1.legalHoldId, h2.legalHoldId);
-    // A hold id passed in place of the options, or a misspelt option, is refused: it would
-    // otherwise be dropped, and every hold of the subject released.
     const refused = { name: "PqcaError", reason: "invalid_request" };
-    await assert.rejects(erasure.releaseLegalHold(subject, actor(), h1.legalHoldId), refused);
-    await assert.rejects(erasure.releaseLegalHold(subject, actor(), { legalHoldID: h1.legalHoldId }), refused);
+    // A missing hold id or label (a misspelt property read gives undefined) is refused, never read
+    // as "all"; so is a call in the beta.13 order (actor where the hold id goes).
+    await assert.rejects(erasure.releaseLegalHold(subject, h1.legalHoldID, actor()), refused);
+    await assert.rejects(erasure.releaseLegalHold(subject, null, actor()), refused);
+    await assert.rejects(erasure.releaseLegalHold(subject, "", actor()), refused);
+    await assert.rejects(erasure.releaseLegalHold(subject, actor(), { orgId: undefined }), refused);
+    await assert.rejects(erasure.requestErasure(subject, undefined, "DSR-U", "2026-12-30", actor()), refused);
+    await assert.rejects(erasure.requestErasure(subject, "DSR-U", "2026-12-30", actor()), refused);
+    // Options: only a plain object with known names and values of the right type.
+    await assert.rejects(erasure.releaseLegalHold(subject, h1.legalHoldId, actor(), { legalHoldId: h1.legalHoldId }), refused);
+    await assert.rejects(erasure.releaseAllLegalHolds(subject, actor(), h1.legalHoldId), refused);
+    await assert.rejects(erasure.releaseAllLegalHolds(subject, actor(), new Map([["orgId", "x"]])), refused);
     await assert.rejects(erasure.setLegalHold(subject, "Hold", actor(), { orgId: 7 }), refused);
-    // An undefined hold id (a misspelt property read) or key label would mean every hold or label.
-    await assert.rejects(erasure.releaseLegalHold(subject, actor(), { legalHoldId: h1.legalHoldID }), refused);
-    await assert.rejects(erasure.requestErasure(subject, "DSR-U", "2026-12-30", actor(), { keyLabel: undefined }), refused);
-    await assert.rejects(erasure.releaseLegalHold(subject, actor(), new Map([["legalHoldId", h1.legalHoldId]])), refused);
-    assert.deepEqual(await erasure.releaseLegalHold(subject, actor(), { legalHoldId: h1.legalHoldId }), {
+    assert.deepEqual(await erasure.releaseLegalHold(subject, h1.legalHoldId, actor()), {
       holdsReleased: 1,
       keys: 0,
     });
-    assert.equal((await erasure.releaseLegalHold(subject, actor())).holdsReleased, 1);
+    assert.equal((await erasure.releaseAllLegalHolds(subject, actor())).holdsReleased, 1);
     const report = await erasure.verifyEventChain();
     assert.ok(report.events >= 5, JSON.stringify(report));
     assert.equal(report.unchainedBeforeUpgrade, 0);

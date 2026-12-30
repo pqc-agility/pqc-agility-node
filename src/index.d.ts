@@ -148,8 +148,10 @@ export class Erasure extends Handle {
   recordTrigger(dataSubjectId: string, triggerName: string, occurredOn: string, actor: Actor, options?: { orgId?: string }): Promise<number>;
   releaseRetention(dataSubjectId: string, basisRef: string, actor: Actor, options?: { orgId?: string; keyLabel?: string }): Promise<number>;
   setLegalHold(dataSubjectId: string, reason: string, actor: Actor, options?: { orgId?: string }): Promise<{ legalHoldId: string; keys: number }>;
-  releaseLegalHold(dataSubjectId: string, actor: Actor, options?: { orgId?: string; legalHoldId?: string }): Promise<{ holdsReleased: number; keys: number }>;
-  requestErasure(dataSubjectId: string, requestRef: string, today: string, actor: Actor, options?: { orgId?: string; keyLabel?: string }): Promise<Json>;
+  releaseLegalHold(dataSubjectId: string, legalHoldId: string, actor: Actor, options?: { orgId?: string }): Promise<{ holdsReleased: number; keys: number }>;
+  releaseAllLegalHolds(dataSubjectId: string, actor: Actor, options?: { orgId?: string }): Promise<{ holdsReleased: number; keys: number }>;
+  requestErasure(dataSubjectId: string, keyLabel: string, requestRef: string, today: string, actor: Actor, options?: { orgId?: string }): Promise<Json>;
+  requestErasureAllLabels(dataSubjectId: string, requestRef: string, today: string, actor: Actor, options?: { orgId?: string }): Promise<Json>;
   processDue(today: string, actor: Actor, options?: { limit?: number }): Promise<Json[]>;
   cancelRequest(requestId: string, reason: string, actor: Actor): Promise<void>;
   reinstate(dataSubjectId: string, keyLabel: string, actor: Actor, options?: { orgId?: string }): Promise<number>;
