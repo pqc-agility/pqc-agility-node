@@ -316,7 +316,8 @@ export class Engine extends Handle {
 
   /** Encrypts and signs a field value; resolves to the stored form (ciphertext, signature,
    * blind index, key binding) for the application to write. */
-  async protectField(table, column, recordPk, plaintext, { orgId, rowVersion } = {}) {
+  async protectField(table, column, recordPk, plaintext, options) {
+    const { orgId, rowVersion } = checkOptions("protectField", options, ["orgId", "rowVersion"]);
     return this.call("protect_field", {
       table,
       column,
@@ -328,7 +329,8 @@ export class Engine extends Handle {
   }
 
   /** Verifies, then decrypts a stored value of this record and column. */
-  async openField(table, column, recordPk, value, { rowVersion } = {}) {
+  async openField(table, column, recordPk, value, options) {
+    const { rowVersion } = checkOptions("openField", options, ["rowVersion"]);
     const r = await this.call("open_field", {
       table,
       column,
@@ -344,7 +346,8 @@ export class Engine extends Handle {
    * Writable or a FileHandle). Resolves to `file_id` (a new UUIDv7: keep it with the object's
    * reference), `binding`, `file_signature_b64`, `chunk_count`, `plaintext_length` and
    * `object_length`. */
-  async protectFile(src, dst, keyLabel, { orgId, chunkSize = 1024 * 1024 } = {}) {
+  async protectFile(src, dst, keyLabel, options) {
+    const { orgId, chunkSize = 1024 * 1024 } = checkOptions("protectFile", options, ["orgId", "chunkSize"]);
     const start = { key_label: keyLabel };
     if (orgId !== undefined) start.org_id = orgId;
     return sealStream(this.#run, start, src, dst, chunkSize);
@@ -355,28 +358,30 @@ export class Engine extends Handle {
    * with context_mismatch before anything is written. `mode`: "whole_file" (the default) checks
    * every chunk before writing any plaintext; "progressive" writes each chunk once it is
    * checked, so if this rejects, discard what was written. Resolves to the plaintext length. */
-  async openFile(src, dst, keyLabel, options = {}) {
-    const { fileId, mode = "whole_file" } = openOptions("openFile", options);
+  async openFile(src, dst, keyLabel, options) {
+    const { fileId, mode = "whole_file" } = checkOptions("openFile", options, ["fileId", "mode"]);
     return openStream(this.#run, { key_label: keyLabel }, src, dst, mode, fileId);
   }
 
   /** Writes `length` plaintext bytes from `offset` of the sealed file `src` to `dst`, reading
    * only the chunks that hold them; resolves to the number of bytes written. */
-  async openFileRange(src, offset, length, dst, keyLabel, options = {}) {
-    const { fileId } = openOptions("openFileRange", options);
+  async openFileRange(src, offset, length, dst, keyLabel, options) {
+    const { fileId } = checkOptions("openFileRange", options, ["fileId"]);
     return openRange(this.#run, { key_label: keyLabel }, src, offset, length, dst, fileId);
   }
 
   #run = (operation, request) => this.call(operation, request);
 
   /** Blind indexes to search a column for `value`, one per usable key version. */
-  async blindIndexQuery(table, column, value, { orgId } = {}) {
+  async blindIndexQuery(table, column, value, options) {
+    const { orgId } = checkOptions("blindIndexQuery", options, ["orgId"]);
     const r = await this.call("blind_index_query", { table, column, value, org_id: opt(orgId) });
     return [...r.blind_indexes];
   }
 
   /** Mode C: encrypts with the data subject's key and signs with the purpose key version. */
-  async protectSubjectField(table, column, recordPk, plaintext, dataSubjectId, { orgId, rowVersion } = {}) {
+  async protectSubjectField(table, column, recordPk, plaintext, dataSubjectId, options) {
+    const { orgId, rowVersion } = checkOptions("protectSubjectField", options, ["orgId", "rowVersion"]);
     return this.call("protect_subject_field", {
       table,
       column,
@@ -390,7 +395,8 @@ export class Engine extends Handle {
 
   /** Mode C: verifies, then unwraps the subject key and decrypts. Fails with `key_not_found`
    * once the data subject's key for the label is erased. */
-  async openSubjectField(table, column, recordPk, value, dataSubjectId, { rowVersion } = {}) {
+  async openSubjectField(table, column, recordPk, value, dataSubjectId, options) {
+    const { rowVersion } = checkOptions("openSubjectField", options, ["rowVersion"]);
     const r = await this.call("open_subject_field", {
       table,
       column,
@@ -403,7 +409,10 @@ export class Engine extends Handle {
   }
 
   /** Seals an outbound message under the channel policy; resolves to the envelope JSON text. */
-  async sealWire(channel, orgId, payload, options = {}) {
+  async sealWire(channel, orgId, payload, opts) {
+    const options = checkOptions("sealWire", opts, [
+      "counterpartyId", "internalReceiverOrgId", "messageId", "endpoint", "sessionId", "streamId", "sequence",
+    ]);
     const r = await this.call("seal_wire", {
       channel,
       org_id: orgId,
@@ -421,7 +430,8 @@ export class Engine extends Handle {
 
   /** Opens an inbound envelope; resolves to `sender_org_id`, `message_id`, `sequence` and
    * `payload` (Buffer). Replay state is recorded only on success. */
-  async openWire(envelope, channel, orgId, { endpoint } = {}) {
+  async openWire(envelope, channel, orgId, options) {
+    const { endpoint } = checkOptions("openWire", options, ["endpoint"]);
     const r = await this.call("open_wire", { envelope, channel, org_id: orgId, endpoint: opt(endpoint) });
     r.payload = unb64(r.payload_b64);
     delete r.payload_b64;
@@ -429,7 +439,8 @@ export class Engine extends Handle {
   }
 
   /** This organization's public keys of a key version, to give to partners. */
-  async publicKeys(keyLabel, keyVersion, { orgId } = {}) {
+  async publicKeys(keyLabel, keyVersion, options) {
+    const { orgId } = checkOptions("publicKeys", options, ["orgId"]);
     return this.call("public_keys", { org_id: opt(orgId), key_label: keyLabel, key_version: keyVersion });
   }
 
@@ -446,7 +457,8 @@ export class Engine extends Handle {
   /** Drops cached keys at once: every key, or every version of `keyLabel` (of one organization
    * when `orgId` is given). Call it when your queue or notification says a key was revoked,
    * disabled or destroyed; the next use reloads the key and checks its status. */
-  async invalidateKeys({ keyLabel, orgId } = {}) {
+  async invalidateKeys(options) {
+    const { keyLabel, orgId } = checkOptions("invalidateKeys", options, ["keyLabel", "orgId"]);
     await this.call("invalidate_keys", { key_label: opt(keyLabel), org_id: opt(orgId) });
   }
 
@@ -458,7 +470,10 @@ export class Engine extends Handle {
 
   /** One batch of a rotation job; resolves to `rotated`, `failed`, `next_after` and `done`.
    * `layout` is as in the Python and PHP packages (`inline` or `sidecar`). */
-  async rotateBatch(layout, table, column, targetVersion, { orgId, after, limit = 500, targetEnvPrefix } = {}) {
+  async rotateBatch(layout, table, column, targetVersion, options) {
+    const { orgId, after, limit = 500, targetEnvPrefix } = checkOptions("rotateBatch", options, [
+      "orgId", "after", "limit", "targetEnvPrefix",
+    ]);
     return this.call("rotate_batch", {
       layout,
       target_env_prefix: opt(targetEnvPrefix),
@@ -474,7 +489,10 @@ export class Engine extends Handle {
   /** One batch of the validation before cut-over; resolves to `{report, checks}`. Pass back
    * the previous batch's `report`; `checks` is set on the last batch, for
    * Provisioning.recordChecks. */
-  async validateBatch(layout, table, column, targetVersion, { report, orgId, after, limit = 500, targetEnvPrefix } = {}) {
+  async validateBatch(layout, table, column, targetVersion, options) {
+    const { report, orgId, after, limit = 500, targetEnvPrefix } = checkOptions("validateBatch", options, [
+      "report", "orgId", "after", "limit", "targetEnvPrefix",
+    ]);
     return this.call("validate_batch", {
       layout,
       target_env_prefix: opt(targetEnvPrefix),
@@ -491,7 +509,8 @@ export class Engine extends Handle {
   /** Counts a Mode C column's values by stored format, through the whole column: `committed`,
    * `uncommitted` and `unverifiable` (record keys and reasons). Only signatures are checked.
    * Needs a native library released after `0.1.0-beta.5`. */
-  async countSubjectValues(layout, table, column, { orgId, limit = 1000 } = {}) {
+  async countSubjectValues(layout, table, column, options) {
+    const { orgId, limit = 1000 } = checkOptions("countSubjectValues", options, ["orgId", "limit"]);
     const total = { committed: 0, uncommitted: 0, unverifiable: [] };
     let after = null;
     for (;;) {
@@ -526,7 +545,10 @@ export class Provisioning extends Handle {
   }
 
   /** Adds the next key version of a label (lock-step); resolves to its binding. */
-  async addKeyVersion(keyLabel, actor, options = {}) {
+  async addKeyVersion(keyLabel, actor, opts) {
+    const options = checkOptions("addKeyVersion", opts, [
+      "orgId", "encryptionAlgorithm", "kemAlgorithm", "dsAlgorithm", "blindIndexAlgorithm", "subjectKek",
+    ]);
     return this.call("add_key_version", {
       org_id: opt(options.orgId),
       key_label: keyLabel,
@@ -540,7 +562,8 @@ export class Provisioning extends Handle {
   }
 
   /** Changes a key version's lifecycle status. */
-  async changeKeyStatus(keyLabel, keyVersion, status, reason, actor, { orgId } = {}) {
+  async changeKeyStatus(keyLabel, keyVersion, status, reason, actor, options) {
+    const { orgId } = checkOptions("changeKeyStatus", options, ["orgId"]);
     await this.call("change_key_status", {
       org_id: opt(orgId),
       key_label: keyLabel,
@@ -552,7 +575,8 @@ export class Provisioning extends Handle {
   }
 
   /** Registers a partner organization; resolves to its `counterparty_id`. */
-  async registerCounterparty(partnerOrgId, displayName, actor, { orgId } = {}) {
+  async registerCounterparty(partnerOrgId, displayName, actor, options) {
+    const { orgId } = checkOptions("registerCounterparty", options, ["orgId"]);
     const r = await this.call("register_counterparty", {
       org_id: opt(orgId),
       partner_org_id: partnerOrgId,
@@ -569,7 +593,10 @@ export class Provisioning extends Handle {
 
   /** Registers a partner's public keys (`encryption` and/or `signature`, as Engine.publicKeys
    * returns them). */
-  async importCounterpartyKeys(counterpartyId, keyLabel, keyVersion, actor, { encryption, signature } = {}) {
+  async importCounterpartyKeys(counterpartyId, keyLabel, keyVersion, actor, options) {
+    const { encryption, signature } = checkOptions("importCounterpartyKeys", options, [
+      "encryption", "signature",
+    ]);
     await this.call("import_counterparty_keys", {
       counterparty_id: counterpartyId,
       key_label: keyLabel,
@@ -593,7 +620,8 @@ export class Provisioning extends Handle {
 
   /** Assigns a policy profile to a tenant (or as the default without `orgId`); resolves to the
    * assignment id. */
-  async assignProfile(profileName, effectiveFrom, actor, { orgId } = {}) {
+  async assignProfile(profileName, effectiveFrom, actor, options) {
+    const { orgId } = checkOptions("assignProfile", options, ["orgId"]);
     const r = await this.call("assign_profile", {
       profile_name: profileName,
       effective_from: effectiveFrom,
@@ -612,7 +640,10 @@ export class Provisioning extends Handle {
   /** Transition actions, oldest first: by default the open ones (proposed, approved, in
    * progress). Page with `after`, the last `action_id` seen; at most 500 a call. Needs a native
    * library released after `0.1.0-beta.5`, as does setActionState. */
-  async listActions({ states, orgId, keyLabel, after, limit = 100 } = {}) {
+  async listActions(options) {
+    const { states, orgId, keyLabel, after, limit = 100 } = checkOptions("listActions", options, [
+      "states", "orgId", "keyLabel", "after", "limit",
+    ]);
     const request = { org_id: opt(orgId), key_label: opt(keyLabel), after: opt(after), limit };
     if (states != null) request.states = [...states];
     return (await this.call("list_actions", request)).actions;
@@ -627,12 +658,16 @@ export class Provisioning extends Handle {
 
   /** The live CBOM (CycloneDX 1.6) of the current keys, algorithms and crypto modules. Never
    * contains key material or secret-store references. */
-  async exportCbom({ includeTenants = false, includeNodes = false } = {}) {
+  async exportCbom(options) {
+    const { includeTenants = false, includeNodes = false } = checkOptions("exportCbom", options, [
+      "includeTenants", "includeNodes",
+    ]);
     return this.call("export_cbom", { include_tenants: includeTenants, include_nodes: includeNodes });
   }
 
   /** Plans a rotation job from one key version to the next; resolves to the job id. */
-  async planRotation(keyLabel, fromVersion, toVersion, sourceReplicaRef, targetDatabaseRef, actor, { orgId } = {}) {
+  async planRotation(keyLabel, fromVersion, toVersion, sourceReplicaRef, targetDatabaseRef, actor, options) {
+    const { orgId } = checkOptions("planRotation", options, ["orgId"]);
     const r = await this.call("plan_rotation", {
       org_id: opt(orgId),
       key_label: keyLabel,
@@ -681,7 +716,8 @@ export class Provisioning extends Handle {
   }
 
   /** Verifies the audit hash chain and checks it against signed checkpoints kept elsewhere. */
-  async verifyAuditChainWith(checkpoints, { includeStored = false } = {}) {
+  async verifyAuditChainWith(checkpoints, options) {
+    const { includeStored = false } = checkOptions("verifyAuditChainWith", options, ["includeStored"]);
     const r = await this.call("verify_audit_chain", { checkpoints: [...checkpoints], include_stored: includeStored });
     return Number(r.events);
   }
@@ -718,7 +754,10 @@ export class Erasure extends Handle {
 
   /** Records a retention rule (no `keyLabel`: every label): keep `until` a date, or for `days`
    * after a `trigger`; resolves to the constraint id. */
-  async setRetention(dataSubjectId, basisRef, actor, { orgId, keyLabel, until, trigger, days } = {}) {
+  async setRetention(dataSubjectId, basisRef, actor, options) {
+    const { orgId, keyLabel, until, trigger, days } = checkOptions("setRetention", options, [
+      "orgId", "keyLabel", "until", "trigger", "days",
+    ]);
     const rule = trigger == null ? { until: opt(until) } : { trigger, days: opt(days) };
     const r = await this.call("set_retention", {
       org_id: opt(orgId),
@@ -732,7 +771,8 @@ export class Erasure extends Handle {
   }
 
   /** Records that the application's trigger occurred; resolves to the constraints it dated. */
-  async recordTrigger(dataSubjectId, triggerName, occurredOn, actor, { orgId } = {}) {
+  async recordTrigger(dataSubjectId, triggerName, occurredOn, actor, options) {
+    const { orgId } = checkOptions("recordTrigger", options, ["orgId"]);
     const r = await this.call("record_trigger", {
       org_id: opt(orgId),
       data_subject_id: dataSubjectId,
@@ -744,7 +784,8 @@ export class Erasure extends Handle {
   }
 
   /** Releases a retention rule; resolves to the number released. */
-  async releaseRetention(dataSubjectId, basisRef, actor, { orgId, keyLabel } = {}) {
+  async releaseRetention(dataSubjectId, basisRef, actor, options) {
+    const { orgId, keyLabel } = checkOptions("releaseRetention", options, ["orgId", "keyLabel"]);
     const r = await this.call("release_retention", {
       org_id: opt(orgId),
       data_subject_id: dataSubjectId,
@@ -760,7 +801,8 @@ export class Erasure extends Handle {
    * key of the subject; erasure waits until every hold on the subject is released. Resolves to
    * `{ legalHoldId, keys }` (keys held).
    */
-  async setLegalHold(dataSubjectId, reason, actor, { orgId } = {}) {
+  async setLegalHold(dataSubjectId, reason, actor, options) {
+    const { orgId } = checkOptions("setLegalHold", options, ["orgId"]);
     const r = await this.call("set_legal_hold", { org_id: opt(orgId), data_subject_id: dataSubjectId, reason, actor });
     return { legalHoldId: r.legal_hold_id, keys: Number(r.keys) };
   }
@@ -771,7 +813,8 @@ export class Erasure extends Handle {
    * processDue. Resolves to `{ holdsReleased, keys }` (keys released: 0 while another hold stays
    * open).
    */
-  async releaseLegalHold(dataSubjectId, actor, { orgId, legalHoldId } = {}) {
+  async releaseLegalHold(dataSubjectId, actor, options) {
+    const { orgId, legalHoldId } = checkOptions("releaseLegalHold", options, ["orgId", "legalHoldId"]);
     const r = await this.call("release_legal_hold", {
       org_id: opt(orgId),
       data_subject_id: dataSubjectId,
@@ -782,7 +825,8 @@ export class Erasure extends Handle {
   }
 
   /** Requests erasure (no `keyLabel`: every label): erases what nothing keeps, defers the rest. */
-  async requestErasure(dataSubjectId, requestRef, today, actor, { orgId, keyLabel } = {}) {
+  async requestErasure(dataSubjectId, requestRef, today, actor, options) {
+    const { orgId, keyLabel } = checkOptions("requestErasure", options, ["orgId", "keyLabel"]);
     return this.call("request_erasure", {
       org_id: opt(orgId),
       data_subject_id: dataSubjectId,
@@ -794,7 +838,8 @@ export class Erasure extends Handle {
   }
 
   /** The daily job: erases deferred labels that nothing keeps any more. */
-  async processDue(today, actor, { limit = 100 } = {}) {
+  async processDue(today, actor, options) {
+    const { limit = 100 } = checkOptions("processDue", options, ["limit"]);
     return (await this.call("process_due", { today, limit, actor })).erased;
   }
 
@@ -804,7 +849,8 @@ export class Erasure extends Handle {
   }
 
   /** Lifts the tombstone of an erased label, so new values may be written under it again. */
-  async reinstate(dataSubjectId, keyLabel, actor, { orgId } = {}) {
+  async reinstate(dataSubjectId, keyLabel, actor, options) {
+    const { orgId } = checkOptions("reinstate", options, ["orgId"]);
     const r = await this.call("reinstate", {
       org_id: opt(orgId),
       data_subject_id: dataSubjectId,
@@ -815,26 +861,37 @@ export class Erasure extends Handle {
   }
 
   /**
-   * Verifies the erasure event hash chain; rejects if an event was changed, removed, or inserted
-   * outside the library. Returns `events` (chained events, all checked) and
-   * `unchainedBeforeUpgrade` (events written before the database upgrade that added the chain:
-   * counted, not checked).
+   * Verifies the erasure event hash chain; rejects if an event was changed or inserted outside the
+   * library, if an event or the chain head is missing, or if the events written before the chain
+   * began changed. Returns `events` (chained events, all checked), `unchainedBeforeUpgrade`
+   * (events written before the database upgrade that added the chain: counted, not checked),
+   * `lastRowHash` and `lastErasureEventId`. Keep `lastRowHash` and `events` outside the database
+   * and compare them next time: a smaller count or an older hash means events were removed and
+   * the head was set back.
    */
   async verifyEventChain() {
     const r = await this.call("verify_event_chain", {});
-    return { events: Number(r.events), unchainedBeforeUpgrade: Number(r.unchained_before_upgrade) };
+    return {
+      events: Number(r.events),
+      unchainedBeforeUpgrade: Number(r.unchained_before_upgrade),
+      lastRowHash: r.last_row_hash,
+      lastErasureEventId: r.last_erasure_event_id ?? null,
+    };
   }
 
   /**
    * After a restore of the subject keys from a backup taken at `sinceEpochMs` (milliseconds since
-   * the Unix epoch; a number or a bigint): verifies the event chain first (rejects if it fails),
-   * then deletes again every key erased since and every key with a tombstone, and sets legal holds
-   * again from the hold records. Safe to repeat. Resolves to `{ keysDeleted, holdChanges }`.
+   * the Unix epoch, not later than now; a number or a bigint): verifies the event chain first
+   * (rejects if it fails), then deletes again every key erased since (a key created after its
+   * erasure is kept) and every key with a tombstone, and sets legal holds again from the hold
+   * records. Each data subject whose keys changed gets a `replayed` event recorded under `actor`.
+   * Safe to repeat. Resolves to `{ keysDeleted, holdChanges }`.
    */
-  async replayErasureEvents(sinceEpochMs) {
-    const r = await this.call("replay_erasure_events", { since_epoch_ms: String(sinceEpochMs) });
+  async replayErasureEvents(sinceEpochMs, actor) {
+    const r = await this.call("replay_erasure_events", { since_epoch_ms: String(sinceEpochMs), actor });
     return { keysDeleted: Number(r.keys_deleted), holdChanges: Number(r.hold_changes) };
   }
+
 }
 
 // ---- Core
@@ -875,14 +932,27 @@ async function* chunks(src, size) {
   yield pending;
 }
 
-/** Checks the options object of an open call: an id passed in its place would otherwise be
- * ignored, and any file opened. */
-function openOptions(name, options) {
-  if (options === null || typeof options !== "object" || Array.isArray(options)) {
-    throw new PqcaError("invalid_request", `${name} takes its options as an object: { fileId }`);
+// Options that name something (an identifier, a label, a date): a string when given.
+const TEXT_OPTIONS = new Set([
+  "orgId", "keyLabel", "legalHoldId", "fileId", "counterpartyId", "internalReceiverOrgId", "messageId",
+  "endpoint", "sessionId", "until", "trigger", "targetEnvPrefix", "mode",
+]);
+
+/** Checks the options object of a call (`undefined`: no options). A value passed in its place
+ * (a hold id, an org, a key label) or a misspelt option name would otherwise be dropped without a
+ * word, and the call would act on more than intended: both are refused with `invalid_request`. */
+function checkOptions(name, options, names) {
+  if (options === undefined) return {};
+  if (options === null || typeof options !== "object" || Array.isArray(options) || ArrayBuffer.isView(options)) {
+    throw new PqcaError("invalid_request", `${name} takes its options as an object: { ${names.join(", ")} }`);
   }
-  if (options.fileId !== undefined && typeof options.fileId !== "string") {
-    throw new PqcaError("invalid_request", "fileId must be a string");
+  for (const [key, value] of Object.entries(options)) {
+    if (!names.includes(key)) {
+      throw new PqcaError("invalid_request", `${name} has no option ${key}; its options are: ${names.join(", ")}`);
+    }
+    if (TEXT_OPTIONS.has(key) && value !== undefined && value !== null && typeof value !== "string") {
+      throw new PqcaError("invalid_request", `${name}: ${key} must be a string`);
+    }
   }
   return options;
 }
@@ -1029,7 +1099,10 @@ export class Core extends Handle {
 
   /** Encrypts and signs a field value; returns `binding`, `ciphertext_b64`, `signature_b64`,
    * `blind_index_b64` and `row_version`. */
-  protectField(keysId, table, column, recordPk, plaintext, { normalizedForIndex, rowVersion } = {}) {
+  protectField(keysId, table, column, recordPk, plaintext, options) {
+    const { normalizedForIndex, rowVersion } = checkOptions("protectField", options, [
+      "normalizedForIndex", "rowVersion",
+    ]);
     return this.callSync("protect_field", {
       keys_id: keysId,
       table,
@@ -1042,7 +1115,8 @@ export class Core extends Handle {
   }
 
   /** Verifies, then decrypts a value of this record and column. */
-  openField(keysId, table, column, recordPk, value, { rowVersion } = {}) {
+  openField(keysId, table, column, recordPk, value, options) {
+    const { rowVersion } = checkOptions("openField", options, ["rowVersion"]);
     const r = this.callSync("open_field", {
       keys_id: keysId,
       table,
@@ -1084,7 +1158,8 @@ export class Core extends Handle {
   /** Seals a file: reads `src` (an async iterable of byte chunks, for example
    * fs.createReadStream) and writes the sealed object to `dst` (a Writable or a FileHandle).
    * Resolves to the file's details (digest, chunk count, lengths). */
-  async sealFile(keysId, fileId, src, dst, { chunkSize = 1024 * 1024 } = {}) {
+  async sealFile(keysId, fileId, src, dst, options) {
+    const { chunkSize = 1024 * 1024 } = checkOptions("sealFile", options, ["chunkSize"]);
     return sealStream(this.#run, { keys_id: keysId, file_id: fileId }, src, dst, chunkSize);
   }
 
@@ -1095,21 +1170,22 @@ export class Core extends Handle {
    * "progressive" (the default here) writes each chunk once it is checked, so if this rejects,
    * discard what was written; "whole_file" checks every chunk first and writes only if all pass.
    * Resolves to the plaintext length. */
-  async openFile(keysId, src, dst, options = {}) {
-    const { fileId, mode = "progressive" } = openOptions("openFile", options);
+  async openFile(keysId, src, dst, options) {
+    const { fileId, mode = "progressive" } = checkOptions("openFile", options, ["fileId", "mode"]);
     return openStream(this.#run, { keys_id: keysId }, src, dst, mode, fileId);
   }
 
   /** Writes `length` plaintext bytes from `offset` of the sealed file `src` (a FileHandle) to
    * `dst`, reading only the chunks that hold them; resolves to the number of bytes written. */
-  async openFileRange(keysId, src, offset, length, dst, options = {}) {
-    const { fileId } = openOptions("openFileRange", options);
+  async openFileRange(keysId, src, offset, length, dst, options) {
+    const { fileId } = checkOptions("openFileRange", options, ["fileId"]);
     return openRange(this.#run, { keys_id: keysId }, src, offset, length, dst, fileId);
   }
 
   #run = async (operation, request) => this.callSync(operation, request);
 
-  protectSubjectField(keysId, table, column, recordPk, dataSubjectId, subjectKeyId, subjectKey, plaintext, { normalizedForIndex } = {}) {
+  protectSubjectField(keysId, table, column, recordPk, dataSubjectId, subjectKeyId, subjectKey, plaintext, options) {
+    const { normalizedForIndex } = checkOptions("protectSubjectField", options, ["normalizedForIndex"]);
     return this.callSync("protect_subject_field", {
       keys_id: keysId,
       table,
@@ -1153,7 +1229,10 @@ export class Core extends Handle {
     return this.callSync("seal_wire", { keys_id: keysId, header, payload_b64: b64(payload) }).envelope;
   }
 
-  openWire(keysId, envelope, receiverOrgId, channel, nowEpochMs, windowMs, { messageIdSeen = false, lastSequence, endpoint } = {}) {
+  openWire(keysId, envelope, receiverOrgId, channel, nowEpochMs, windowMs, options) {
+    const { messageIdSeen = false, lastSequence, endpoint } = checkOptions("openWire", options, [
+      "messageIdSeen", "lastSequence", "endpoint",
+    ]);
     const r = this.callSync("open_wire", {
       keys_id: keysId,
       envelope,

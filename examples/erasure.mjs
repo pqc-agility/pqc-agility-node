@@ -80,10 +80,12 @@ console.log(`newsletter email: ${emailNow}`);
 if (!emailNow.startsWith("refused")) throw new Error("an erased value opened");
 console.log(`tax ID: ${await opens("tax_id", taxId)}`);
 
-// The scheduled job, run on the first day after the retention ends, erases the rest and reports
-// the labels, so the application can clear their blind indexes.
-const done = await erasure.processDue("2032-01-01", actor("JOB"), { limit: 100 });
-console.log(`erased on 2032-01-01: ${JSON.stringify(done.filter((e) => e.data_subject_id === customer).map((e) => e.key_label))}`);
+// In production, a daily job runs processDue(today, ...) over every pending request and reports
+// the labels it erased, so the application can clear their blind indexes. A shared database may
+// hold other pending requests, so this example processes only its own: the same request again,
+// dated the first day after the retention ends, returns the existing request and erases the rest.
+const done = await erasure.requestErasure(customer, "DSR-2026-001", "2032-01-01", operator, { orgId: org });
+console.log(`erased on 2032-01-01: ${JSON.stringify(done.erased)}`);
 const taxNow = await opens("tax_id", taxId);
 console.log(`tax ID: ${taxNow}`);
 if (!taxNow.startsWith("refused")) throw new Error("an erased value opened");

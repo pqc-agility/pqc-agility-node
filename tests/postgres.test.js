@@ -16,12 +16,19 @@ describe("with PostgreSQL", { skip }, () => {
   test("erasure event chain", async () => {
     roleEnv("PQCA_NODE_ERA", "pqca_erase", "erase-test-only");
     await using erasure = await Erasure.open(config("PQCA_NODE_ERA"));
+    const since = Date.now();
     const subject = uuid7();
     await erasure.setRetention(subject, "node-chain", actor(), { until: "2030-01-01" });
     // Two holds on one subject: each has its own record; releasing one leaves the other.
     const h1 = await erasure.setLegalHold(subject, "Litigation hold LH-1", actor());
     const h2 = await erasure.setLegalHold(subject, "Regulator hold RH-1", actor());
     assert.notEqual(h1.legalHoldId, h2.legalHoldId);
+    // A hold id passed in place of the options, or a misspelt option, is refused: it would
+    // otherwise be dropped, and every hold of the subject released.
+    const refused = { name: "PqcaError", reason: "invalid_request" };
+    await assert.rejects(erasure.releaseLegalHold(subject, actor(), h1.legalHoldId), refused);
+    await assert.rejects(erasure.releaseLegalHold(subject, actor(), { legalHoldID: h1.legalHoldId }), refused);
+    await assert.rejects(erasure.setLegalHold(subject, "Hold", actor(), { orgId: 7 }), refused);
     assert.deepEqual(await erasure.releaseLegalHold(subject, actor(), { legalHoldId: h1.legalHoldId }), {
       holdsReleased: 1,
       keys: 0,
@@ -30,9 +37,15 @@ describe("with PostgreSQL", { skip }, () => {
     const report = await erasure.verifyEventChain();
     assert.ok(report.events >= 5, JSON.stringify(report));
     assert.equal(report.unchainedBeforeUpgrade, 0);
+    assert.match(report.lastRowHash, /^[0-9a-f]{64}$/);
+    assert.ok(report.lastErasureEventId);
     // Replay checks the chain first; the counts cover the whole database.
-    const replay = await erasure.replayErasureEvents(0n);
+    const replay = await erasure.replayErasureEvents(since, actor());
     assert.deepEqual(Object.keys(replay), ["keysDeleted", "holdChanges"]);
+    // A time in seconds, or in the future, is refused.
+    for (const bad of [Math.floor(since / 1000), since + 3_600_000]) {
+      await assert.rejects(erasure.replayErasureEvents(bad, actor()), refused);
+    }
   });
 
   test("provision, protect, search, open", async () => {

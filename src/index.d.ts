@@ -153,10 +153,10 @@ export class Erasure extends Handle {
   processDue(today: string, actor: Actor, options?: { limit?: number }): Promise<Json[]>;
   cancelRequest(requestId: string, reason: string, actor: Actor): Promise<void>;
   reinstate(dataSubjectId: string, keyLabel: string, actor: Actor, options?: { orgId?: string }): Promise<number>;
-  /** Verifies the erasure event hash chain; rejects if an event was changed, removed, or inserted outside the library. */
-  verifyEventChain(): Promise<{ events: number; unchainedBeforeUpgrade: number }>;
-  /** After a restore of the subject keys: checks the chain, then replays erasures and legal holds since the backup. */
-  replayErasureEvents(sinceEpochMs: number | bigint): Promise<{ keysDeleted: number; holdChanges: number }>;
+  /** Verifies the erasure event hash chain; rejects if an event was changed or inserted outside the library, or the chain head or an event is missing. Keep `lastRowHash` and `events` outside the database. */
+  verifyEventChain(): Promise<{ events: number; unchainedBeforeUpgrade: number; lastRowHash: string; lastErasureEventId: string | null }>;
+  /** After a restore of the subject keys: checks the chain, then replays erasures and legal holds since the backup (Unix milliseconds, not later than now), recording `replayed` events under `actor`. */
+  replayErasureEvents(sinceEpochMs: number | bigint, actor: Actor): Promise<{ keysDeleted: number; holdChanges: number }>;
 }
 
 /** "whole_file" checks every chunk before writing any plaintext; "progressive" writes each
