@@ -131,6 +131,53 @@ test("files: sealed from a stream, opened from a file, changes refused", async (
   });
 });
 
+test("files: ranges, and whole_file or progressive opening", async () => {
+  using core = new Core(CORE);
+  const keys = core.importFieldKeys(...fieldKeys("docs"));
+  await withDir(async (dir) => {
+    const data = randomBytes(4096 * 3 + 7);
+    const id = uuid7();
+    const sealedPath = join(dir, "s");
+    {
+      await using dst = await open(sealedPath, "w");
+      const info = await core.sealFile(keys, id, Readable.from([data]), dst, { chunkSize: 4096 });
+      assert.equal(Number(info.object_length), (await readFile(sealedPath)).length);
+    }
+    const collect = () => {
+      const parts = [];
+      return { parts, sink: { write: (b) => parts.push(Buffer.from(b)) } };
+    };
+    for (const [offset, length] of [[0, 1], [4090, 20], [4096, 4096], [0, data.length], [data.length - 3, 3]]) {
+      await using src = await open(sealedPath, "r");
+      const { parts, sink } = collect();
+      assert.equal(await core.openFileRange(keys, src, offset, length, sink, { fileId: id }), length);
+      assert.deepEqual(Buffer.concat(parts), data.subarray(offset, offset + length));
+    }
+    for (const [offset, length] of [[data.length, 1], [5, 0]]) {
+      await using src = await open(sealedPath, "r");
+      await assert.rejects(core.openFileRange(keys, src, offset, length, collect().sink), (e) => e.reason === "invalid_input");
+    }
+    for (const mode of ["whole_file", "progressive"]) {
+      await using src = await open(sealedPath, "r");
+      const { parts, sink } = collect();
+      assert.equal(await core.openFile(keys, src, sink, { fileId: id, mode }), data.length);
+      assert.deepEqual(Buffer.concat(parts), data);
+    }
+    // A changed third chunk: whole_file writes nothing; progressive has written the first two.
+    const obj = await readFile(sealedPath);
+    obj[obj.length - 2000] ^= 1;
+    await writeFile(join(dir, "changed"), obj);
+    for (const [mode, written] of [["whole_file", 0], ["progressive", 8192]]) {
+      await using src = await open(join(dir, "changed"), "r");
+      const { parts, sink } = collect();
+      await assert.rejects(core.openFile(keys, src, sink, { mode }), PqcaError);
+      assert.equal(Buffer.concat(parts).length, written, mode);
+    }
+    await using src = await open(sealedPath, "r");
+    await assert.rejects(core.openFile(keys, src, collect().sink, { mode: "later" }), (e) => e.reason === "invalid_request");
+  });
+});
+
 test("files: with fileId, only that file opens; another valid file writes nothing", async () => {
   using core = new Core(CORE);
   const keys = core.importFieldKeys(...fieldKeys("docs"));

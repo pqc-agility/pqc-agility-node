@@ -339,6 +339,36 @@ export class Engine extends Handle {
     return unb64(r.plaintext_b64);
   }
 
+  /** Seals a file under the current version of `keyLabel`: reads `src` (an async iterable of
+   * byte chunks, for example fs.createReadStream) and writes the sealed object to `dst` (a
+   * Writable or a FileHandle). Resolves to `file_id` (a new UUIDv7: keep it with the object's
+   * reference), `binding`, `file_signature_b64`, `chunk_count`, `plaintext_length` and
+   * `object_length`. */
+  async protectFile(src, dst, keyLabel, { orgId, chunkSize = 1024 * 1024 } = {}) {
+    const start = { key_label: keyLabel };
+    if (orgId !== undefined) start.org_id = orgId;
+    return sealStream(this.#run, start, src, dst, chunkSize);
+  }
+
+  /** Opens a sealed file: `src` is a FileHandle, `dst` a Writable or FileHandle. The object's
+   * key label must be `keyLabel` (binding_mismatch otherwise); with `fileId`, another file fails
+   * with context_mismatch before anything is written. `mode`: "whole_file" (the default) checks
+   * every chunk before writing any plaintext; "progressive" writes each chunk once it is
+   * checked, so if this rejects, discard what was written. Resolves to the plaintext length. */
+  async openFile(src, dst, keyLabel, options = {}) {
+    const { fileId, mode = "whole_file" } = openOptions("openFile", options);
+    return openStream(this.#run, { key_label: keyLabel }, src, dst, mode, fileId);
+  }
+
+  /** Writes `length` plaintext bytes from `offset` of the sealed file `src` to `dst`, reading
+   * only the chunks that hold them; resolves to the number of bytes written. */
+  async openFileRange(src, offset, length, dst, keyLabel, options = {}) {
+    const { fileId } = openOptions("openFileRange", options);
+    return openRange(this.#run, { key_label: keyLabel }, src, offset, length, dst, fileId);
+  }
+
+  #run = (operation, request) => this.call(operation, request);
+
   /** Blind indexes to search a column for `value`, one per usable key version. */
   async blindIndexQuery(table, column, value, { orgId } = {}) {
     const r = await this.call("blind_index_query", { table, column, value, org_id: opt(orgId) });
@@ -809,6 +839,135 @@ async function* chunks(src, size) {
   yield pending;
 }
 
+/** Checks the options object of an open call: an id passed in its place would otherwise be
+ * ignored, and any file opened. */
+function openOptions(name, options) {
+  if (options === null || typeof options !== "object" || Array.isArray(options)) {
+    throw new PqcaError("invalid_request", `${name} takes its options as an object: { fileId }`);
+  }
+  if (options.fileId !== undefined && typeof options.fileId !== "string") {
+    throw new PqcaError("invalid_request", "fileId must be a string");
+  }
+  return options;
+}
+
+// The whole-file steps shared by Engine and Core (Blueprint Section 9.4): constant memory; the
+// application's streams carry the bytes. `run(operation, request)` resolves to the response; the
+// handles differ only in how a file's keys are named (a key label, or an imported key set).
+
+async function sealStream(run, start, src, dst, chunkSize) {
+  const begin = await run("seal_file_start", { ...start, chunk_size: chunkSize });
+  const state = begin.file_state_id;
+  let r;
+  let written = 0;
+  const put = async (bytes) => {
+    await writeTo(dst, bytes);
+    written += bytes.length;
+  };
+  try {
+    await put(unb64(begin.prefix_b64));
+    const it = chunks(src, chunkSize)[Symbol.asyncIterator]();
+    let cur = await it.next();
+    for (;;) {
+      const chunk = cur.value;
+      const nxt = chunk.length === chunkSize ? await it.next() : { done: true };
+      const final = nxt.done || nxt.value.length === 0;
+      if (chunk.length || final) {
+        const c = await run("seal_file_chunk", { file_state_id: state, plaintext_b64: b64(chunk), is_final: final });
+        await put(unb64(c.ciphertext_b64));
+      }
+      if (final) break;
+      cur = nxt;
+    }
+    r = await run("seal_file_finish", { file_state_id: state });
+  } catch (e) {
+    await run("file_close", { file_state_id: state });
+    throw e;
+  }
+  await put(unb64(r.suffix_b64));
+  delete r.suffix_b64;
+  r.object_length = String(written);
+  return r;
+}
+
+/** Reads the prefix and footer, then starts opening (the file signature is verified here). */
+async function openStart(run, keys, src, fileId) {
+  const end = (await src.stat()).size;
+  if (end < 16) throw new PqcaError("invalid_request", "the sealed object is too short");
+  const plen = Number((await run("file_prefix_length", { head_b64: b64(await readAt(src, 0, 8)) })).length);
+  const flen = Number((await run("file_footer_length", { tail_b64: b64(await readAt(src, end - 8, 8)) })).length);
+  // Lengths read from the object must fit inside it before they are used to read.
+  if (plen + flen + 8 > end) throw new PqcaError("invalid_request", "the sealed object is truncated");
+  const prefix = await readAt(src, 0, plen);
+  const footer = await readAt(src, end - 8 - flen, flen);
+  const request = { ...keys, prefix_b64: b64(prefix), footer_b64: b64(footer) };
+  if (fileId !== undefined) request.file_id = fileId;
+  return { info: await run("open_file_start", request), prefix, footer };
+}
+
+async function chunkAt(run, state, src, index) {
+  const loc = await run("file_chunk_location", { file_state_id: state, index });
+  return readAt(src, Number(loc.offset), Number(loc.length));
+}
+
+/** "whole_file": every chunk is checked before any plaintext is written (two passes over `src`);
+ * "progressive": each chunk is written once it is checked. */
+async function openStream(run, keys, src, dst, mode, fileId) {
+  if (mode !== "whole_file" && mode !== "progressive") {
+    throw new PqcaError("invalid_request", "mode is whole_file or progressive");
+  }
+  const { info, prefix, footer } = await openStart(run, keys, src, fileId);
+  const state = info.file_state_id;
+  const count = Number(info.chunk_count);
+  try {
+    if (mode === "whole_file") {
+      const request = { ...keys, prefix_b64: b64(prefix) };
+      if (fileId !== undefined) request.file_id = fileId;
+      const checking = (await run("verify_file_start", request)).file_state_id;
+      try {
+        for (let index = 0; index < count; index++) {
+          const ct = await chunkAt(run, state, src, index);
+          await run("verify_file_chunk", { file_state_id: checking, ciphertext_b64: b64(ct), is_final: index === count - 1 });
+        }
+      } catch (e) {
+        await run("file_close", { file_state_id: checking });
+        throw e;
+      }
+      await run("verify_file_finish", { file_state_id: checking, footer_b64: b64(footer) });
+    }
+    for (let index = 0; index < count; index++) {
+      const ct = await chunkAt(run, state, src, index);
+      const r = await run("open_file_chunk", { file_state_id: state, index, ciphertext_b64: b64(ct) });
+      await writeTo(dst, unb64(r.plaintext_b64));
+    }
+  } finally {
+    await run("file_close", { file_state_id: state });
+  }
+  return Number(info.plaintext_length);
+}
+
+/** Writes `length` plaintext bytes from `offset`, reading only the chunks that hold them. */
+async function openRange(run, keys, src, offset, length, dst, fileId) {
+  const { info } = await openStart(run, keys, src, fileId);
+  const state = info.file_state_id;
+  let written = 0;
+  try {
+    const r = await run("file_chunks_for_range", { file_state_id: state, offset, length });
+    const size = Number(info.chunk_size);
+    for (let index = Number(r.first); index <= Number(r.last); index++) {
+      const ct = await chunkAt(run, state, src, index);
+      const plain = unb64((await run("open_file_chunk", { file_state_id: state, index, ciphertext_b64: b64(ct) })).plaintext_b64);
+      const begin = Math.max(offset - index * size, 0);
+      const end = Math.min(offset + length - index * size, plain.length);
+      await writeTo(dst, plain.subarray(begin, end));
+      written += end - begin;
+    }
+  } finally {
+    await run("file_close", { file_state_id: state });
+  }
+  return written;
+}
+
 /** The sans-I/O core: same byte formats and rules as Engine, keys supplied by the application.
  * Create it with `new Core(config)`; its calls return directly. */
 export class Core extends Handle {
@@ -888,73 +1047,31 @@ export class Core extends Handle {
 
   /** Seals a file: reads `src` (an async iterable of byte chunks, for example
    * fs.createReadStream) and writes the sealed object to `dst` (a Writable or a FileHandle).
-   * Resolves to the file's details (digest, chunk count, length). */
+   * Resolves to the file's details (digest, chunk count, lengths). */
   async sealFile(keysId, fileId, src, dst, { chunkSize = 1024 * 1024 } = {}) {
-    const start = this.callSync("seal_file_start", { keys_id: keysId, file_id: fileId, chunk_size: chunkSize });
-    const state = start.file_state_id;
-    let r;
-    try {
-      await writeTo(dst, unb64(start.prefix_b64));
-      const it = chunks(src, chunkSize)[Symbol.asyncIterator]();
-      let cur = await it.next();
-      for (;;) {
-        const chunk = cur.value;
-        const nxt = chunk.length === chunkSize ? await it.next() : { done: true };
-        const final = nxt.done || nxt.value.length === 0;
-        if (chunk.length || final) {
-          const c = this.callSync("seal_file_chunk", { file_state_id: state, plaintext_b64: b64(chunk), is_final: final });
-          await writeTo(dst, unb64(c.ciphertext_b64));
-        }
-        if (final) break;
-        cur = nxt;
-      }
-      r = this.callSync("seal_file_finish", { file_state_id: state });
-    } catch (e) {
-      this.callSync("file_close", { file_state_id: state });
-      throw e;
-    }
-    await writeTo(dst, unb64(r.suffix_b64));
-    delete r.suffix_b64;
-    return r;
+    return sealStream(this.#run, { keys_id: keysId, file_id: fileId }, src, dst, chunkSize);
   }
 
   /** Opens a sealed file: `src` is a FileHandle (fs/promises open; the footer is read first),
-   * `dst` a Writable or FileHandle. Every chunk is verified before its plaintext is written.
-   * With `fileId` (the file_id stored with the object's reference), another file, even a valid
-   * one under the same keys, fails with context_mismatch before anything is written.
+   * `dst` a Writable or FileHandle. The file signature is verified before any decryption. With
+   * `fileId` (the file_id stored with the object's reference), another file, even a valid one
+   * under the same keys, fails with context_mismatch before anything is written. `mode`:
+   * "progressive" (the default here) writes each chunk once it is checked, so if this rejects,
+   * discard what was written; "whole_file" checks every chunk first and writes only if all pass.
    * Resolves to the plaintext length. */
   async openFile(keysId, src, dst, options = {}) {
-    // An id passed in place of the options would otherwise be ignored, and any file opened.
-    if (options === null || typeof options !== "object" || Array.isArray(options)) {
-      throw new PqcaError("invalid_request", "openFile takes its options as an object: { fileId }");
-    }
-    const { fileId } = options;
-    if (fileId !== undefined && typeof fileId !== "string") {
-      throw new PqcaError("invalid_request", "fileId must be a string");
-    }
-    const end = (await src.stat()).size;
-    if (end < 16) throw new PqcaError("invalid_request", "the sealed object is too short");
-    const plen = Number(this.callSync("file_prefix_length", { head_b64: b64(await readAt(src, 0, 8)) }).length);
-    const flen = Number(this.callSync("file_footer_length", { tail_b64: b64(await readAt(src, end - 8, 8)) }).length);
-    if (plen + flen + 8 > end) throw new PqcaError("invalid_request", "the sealed object is truncated");
-    const prefix = await readAt(src, 0, plen);
-    const footer = await readAt(src, end - 8 - flen, flen);
-    const request = { keys_id: keysId, prefix_b64: b64(prefix), footer_b64: b64(footer) };
-    if (fileId !== undefined) request.file_id = fileId;
-    const info = this.callSync("open_file_start", request);
-    const state = info.file_state_id;
-    try {
-      for (let index = 0; index < Number(info.chunk_count); index++) {
-        const loc = this.callSync("file_chunk_location", { file_state_id: state, index });
-        const ct = await readAt(src, Number(loc.offset), Number(loc.length));
-        const r = this.callSync("open_file_chunk", { file_state_id: state, index, ciphertext_b64: b64(ct) });
-        await writeTo(dst, unb64(r.plaintext_b64));
-      }
-    } finally {
-      this.callSync("file_close", { file_state_id: state });
-    }
-    return Number(info.plaintext_length);
+    const { fileId, mode = "progressive" } = openOptions("openFile", options);
+    return openStream(this.#run, { keys_id: keysId }, src, dst, mode, fileId);
   }
+
+  /** Writes `length` plaintext bytes from `offset` of the sealed file `src` (a FileHandle) to
+   * `dst`, reading only the chunks that hold them; resolves to the number of bytes written. */
+  async openFileRange(keysId, src, offset, length, dst, options = {}) {
+    const { fileId } = openOptions("openFileRange", options);
+    return openRange(this.#run, { keys_id: keysId }, src, offset, length, dst, fileId);
+  }
+
+  #run = async (operation, request) => this.callSync(operation, request);
 
   protectSubjectField(keysId, table, column, recordPk, dataSubjectId, subjectKeyId, subjectKey, plaintext, { normalizedForIndex } = {}) {
     return this.callSync("protect_subject_field", {

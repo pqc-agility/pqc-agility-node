@@ -1,10 +1,12 @@
 // Provisioning, the engine and erasure end to end against PostgreSQL, each under its own role.
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { monitorEventLoopDelay } from "node:perf_hooks";
+import { randomBytes } from "node:crypto";
+import { Readable } from "node:stream";
 import { Engine, PqcaError, Provisioning } from "../src/index.js";
 import { WITH_PG, actor, config, roleEnv, uuid7 } from "./helpers.js";
 
@@ -94,6 +96,49 @@ describe("with PostgreSQL", { skip }, () => {
     await engine.invalidateKeys();
     assert.deepEqual(await engine.openField("customers", "email", [row], stored), Buffer.from("Alice@Example.com"));
     await assert.rejects(engine.invalidateKeys({ orgId: org }), (e) => e.reason === "invalid_request");
+
+    // Files by key label: the engine resolves the keys and makes the file_id.
+    const fdir = await mkdtemp(join(tmpdir(), "pqca-node-files-"));
+    try {
+      const document = randomBytes(3 * 4096 + 7);
+      const sealedPath = join(fdir, "sealed");
+      let info;
+      {
+        const dst = await open(sealedPath, "w");
+        try {
+          info = await engine.protectFile(Readable.from([document]), dst, "node-contact", { orgId: org, chunkSize: 4096 });
+        } finally {
+          await dst.close();
+        }
+      }
+      assert.equal(Number(info.chunk_count), 4);
+      assert.equal(Number(info.object_length), (await readFile(sealedPath)).length);
+      const opened = async (fn) => {
+        const src = await open(sealedPath, "r");
+        const parts = [];
+        try {
+          const n = await fn(src, { write: (b) => parts.push(Buffer.from(b)) });
+          return [n, Buffer.concat(parts)];
+        } finally {
+          await src.close();
+        }
+      };
+      for (const mode of ["whole_file", "progressive"]) {
+        const [n, bytes] = await opened((src, sink) => engine.openFile(src, sink, "node-contact", { mode, fileId: info.file_id }));
+        assert.equal(n, document.length);
+        assert.deepEqual(bytes, document);
+      }
+      const [n, bytes] = await opened((src, sink) => engine.openFileRange(src, 4090, 20, sink, "node-contact", { fileId: info.file_id }));
+      assert.equal(n, 20);
+      assert.deepEqual(bytes, document.subarray(4090, 4110));
+      await assert.rejects(opened((src, sink) => engine.openFile(src, sink, "node-other")), (e) => e.reason === "binding_mismatch");
+      await assert.rejects(
+        opened((src, sink) => engine.openFile(src, sink, "node-contact", { fileId: uuid7() })),
+        (e) => e.reason === "context_mismatch",
+      );
+    } finally {
+      await rm(fdir, { recursive: true, force: true });
+    }
 
     // Many calls at once share the handle, and the event loop keeps running meanwhile.
     const delay = monitorEventLoopDelay({ resolution: 10 });

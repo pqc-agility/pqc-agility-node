@@ -59,6 +59,9 @@ export class Engine extends Handle {
   static open(config: Config): Promise<Engine>;
   protectField(table: string, column: string, recordPk: readonly string[], plaintext: Bytes, options?: { orgId?: string; rowVersion?: number }): Promise<StoredValue>;
   openField(table: string, column: string, recordPk: readonly string[], value: Json, options?: { rowVersion?: number }): Promise<Buffer>;
+  protectFile(src: AsyncIterable<Uint8Array | string>, dst: ByteSink, keyLabel: string, options?: { orgId?: string; chunkSize?: number }): Promise<Json>;
+  openFile(src: RandomAccessSource, dst: ByteSink, keyLabel: string, options?: { fileId?: string; mode?: FileVerificationMode }): Promise<number>;
+  openFileRange(src: RandomAccessSource, offset: number, length: number, dst: ByteSink, keyLabel: string, options?: { fileId?: string }): Promise<number>;
   blindIndexQuery(table: string, column: string, value: string, options?: { orgId?: string }): Promise<string[]>;
   protectSubjectField(table: string, column: string, recordPk: readonly string[], plaintext: Bytes, dataSubjectId: string, options?: { orgId?: string; rowVersion?: number }): Promise<StoredValue>;
   openSubjectField(table: string, column: string, recordPk: readonly string[], value: Json, dataSubjectId: string, options?: { rowVersion?: number }): Promise<Buffer>;
@@ -152,7 +155,11 @@ export class Erasure extends Handle {
   reinstate(dataSubjectId: string, keyLabel: string, actor: Actor, options?: { orgId?: string }): Promise<number>;
 }
 
-/** Something sealFile and openFile can write to: a Writable or a FileHandle. */
+/** "whole_file" checks every chunk before writing any plaintext; "progressive" writes each
+ * chunk once it is checked. */
+export type FileVerificationMode = "whole_file" | "progressive";
+
+/** Something the file methods can write to: a Writable or a FileHandle. */
 export interface ByteSink {
   write(bytes: Uint8Array): unknown;
 }
@@ -173,7 +180,8 @@ export class Core extends Handle {
   protectLogField(keysId: string, logStream: string, fieldName: string, logEventId: string, plaintext: Bytes): Json;
   openLogField(keysId: string, logStream: string, fieldName: string, logEventId: string, value: Json): Buffer;
   sealFile(keysId: string, fileId: string, src: AsyncIterable<Uint8Array | string>, dst: ByteSink, options?: { chunkSize?: number }): Promise<Json>;
-  openFile(keysId: string, src: RandomAccessSource, dst: ByteSink, options?: { fileId?: string }): Promise<number>;
+  openFile(keysId: string, src: RandomAccessSource, dst: ByteSink, options?: { fileId?: string; mode?: FileVerificationMode }): Promise<number>;
+  openFileRange(keysId: string, src: RandomAccessSource, offset: number, length: number, dst: ByteSink, options?: { fileId?: string }): Promise<number>;
   protectSubjectField(keysId: string, table: string, column: string, recordPk: readonly string[], dataSubjectId: string, subjectKeyId: string, subjectKey: Uint8Array, plaintext: Bytes, options?: { normalizedForIndex?: string }): Json;
   verifySubjectField(keysId: string, table: string, column: string, recordPk: readonly string[], dataSubjectId: string, subjectKeyId: string, value: Json): string;
   decryptSubjectField(verifiedId: string, subjectKey: Uint8Array): Buffer;
