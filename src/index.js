@@ -862,16 +862,32 @@ export class Erasure extends Handle {
 
   /**
    * Verifies the erasure event hash chain; rejects if an event was changed outside the library
-   * or inserted between two others, if an event or the chain head is missing, or if the events
-   * written before the chain began changed. Returns `events` (chained events, all checked),
+   * or inserted between two others, if an event or the chain head is missing, if the events
+   * written before the chain began changed, or if a legal hold record has no event for its
+   * placement or release. Returns `events` (chained events, all checked),
    * `unchainedBeforeUpgrade` (events written before the database upgrade that added the chain:
-   * counted, not checked), `lastRowHash` and `lastErasureEventId`. Keep `lastRowHash` and
-   * `events` outside the database: at the next verification the saved hash must still be in the
-   * chain as the hash of event number `events`; if not, or if `events` fell, events were removed
-   * and the head was set back.
+   * counted, not checked), `lastRowHash` and `lastErasureEventId`.
+   *
+   * Keep the result outside the database and pass it as `previous` next time: its `lastRowHash`
+   * must still be the hash of event number `events`, so events removed with the chain head set
+   * back to match reject too (only those two properties are read).
    */
-  async verifyEventChain() {
-    const r = await this.call("verify_event_chain", {});
+  async verifyEventChain(previous) {
+    const request = {};
+    if (previous !== undefined) {
+      if (
+        previous === null || typeof previous !== "object" ||
+        !Number.isSafeInteger(previous.events) || previous.events < 0 || typeof previous.lastRowHash !== "string"
+      ) {
+        throw new PqcaError(
+          "invalid_request",
+          "verifyEventChain takes a report from an earlier verification: { events, lastRowHash }",
+        );
+      }
+      request.previous_events = previous.events;
+      request.previous_last_row_hash = previous.lastRowHash;
+    }
+    const r = await this.call("verify_event_chain", request);
     return {
       events: Number(r.events),
       unchainedBeforeUpgrade: Number(r.unchained_before_upgrade),

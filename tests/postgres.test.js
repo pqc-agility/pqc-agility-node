@@ -43,6 +43,10 @@ describe("with PostgreSQL", { skip }, () => {
     assert.equal(report.unchainedBeforeUpgrade, 0);
     assert.match(report.lastRowHash, /^[0-9a-f]{64}$/);
     assert.ok(report.lastErasureEventId);
+    // A report kept from an earlier verification is checked against the chain.
+    assert.deepEqual(await erasure.verifyEventChain(report), report);
+    await assert.rejects(erasure.verifyEventChain({ ...report, events: report.events + 1 }), { name: "PqcaError" });
+    await assert.rejects(erasure.verifyEventChain({ events: "7", lastRowHash: report.lastRowHash }), refused);
     // Replay checks the chain first; the counts cover the whole database.
     const replay = await erasure.replayErasureEvents(since, actor());
     assert.deepEqual(Object.keys(replay), ["keysDeleted", "holdChanges"]);
