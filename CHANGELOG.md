@@ -35,6 +35,11 @@ says what to check when you update. Changes in the Rust core itself are in its
   Needs the Rust core from 0.1.0-beta.14 and the schema upgrade `2026-12-erasure-chain.sql`.
 
 ### Changed
+- Error messages from the library are clearer: a cryptographic failure says what its reason
+  means (`mac_invalid`: "the value's authentication tag does not verify") instead of repeating
+  the reason, settings errors name the variable with its prefix and give file paths, and an
+  engine that cannot read the database at open gives the database's own reason. Match errors on
+  their reason, which is unchanged; the message text may still change before 1.0.
 - **Options are checked.** Every method that takes an options object refuses, with
   `invalid_request`, a plain value in its place (`releaseLegalHold(subject, actor, holdId)` used to
   drop the id and release every hold of the subject), an option name it does not know, and an
