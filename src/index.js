@@ -413,6 +413,19 @@ export class Engine extends Handle {
     await this.call("clear_wire_cache", {});
   }
 
+  /** Drops cached keys at once: every key, or every version of `keyLabel` (of one organization
+   * when `orgId` is given). Call it when your queue or notification says a key was revoked,
+   * disabled or destroyed; the next use reloads the key and checks its status. */
+  async invalidateKeys({ keyLabel, orgId } = {}) {
+    await this.call("invalidate_keys", { key_label: opt(keyLabel), org_id: opt(orgId) });
+  }
+
+  /** Failures since the engine opened: `since_ms`, `failures`, `by_reason` and `by_operation`.
+   * Read them on your own schedule and export them to your monitoring. */
+  async securityCounts() {
+    return this.call("security_counts", {});
+  }
+
   /** One batch of a rotation job; resolves to `rotated`, `failed`, `next_after` and `done`.
    * `layout` is as in the Python and PHP packages (`inline` or `sidecar`). */
   async rotateBatch(layout, table, column, targetVersion, { orgId, after, limit = 500, targetEnvPrefix } = {}) {

@@ -84,6 +84,16 @@ describe("with PostgreSQL", { skip }, () => {
     const tampered = { ...stored, signature: sig.slice(0, -2) + (sig.endsWith("AA") ? "BB" : "AA") };
     await assert.rejects(engine.openField("customers", "email", [row], tampered), (e) => !e.message.includes("Alice"));
     await assert.rejects(engine.call("no_such_operation", {}), (e) => e.reason === "unsupported");
+    // Failures are counted for monitoring (an unknown operation is not an engine failure).
+    const counts = await engine.securityCounts();
+    assert.equal(counts.failures, 3);
+    assert.deepEqual(counts.by_operation, { count_subject_values: 1, open_field: 2 });
+    assert.equal(counts.by_reason.policy_not_supported, 1);
+    // Cached keys dropped at once (one label, then all) reload on the next use.
+    await engine.invalidateKeys({ keyLabel: "node-contact", orgId: org });
+    await engine.invalidateKeys();
+    assert.deepEqual(await engine.openField("customers", "email", [row], stored), Buffer.from("Alice@Example.com"));
+    await assert.rejects(engine.invalidateKeys({ orgId: org }), (e) => e.reason === "invalid_request");
 
     // Many calls at once share the handle, and the event loop keeps running meanwhile.
     const delay = monitorEventLoopDelay({ resolution: 10 });

@@ -71,9 +71,21 @@ export class Engine extends Handle {
   publicKeys(keyLabel: string, keyVersion: number, options?: { orgId?: string }): Promise<Json>;
   invalidateCounterparty(counterpartyId: string): Promise<void>;
   clearWireCache(): Promise<void>;
+  /** Drops cached keys at once: every key, or every version of `keyLabel` (of one organization when `orgId` is given). */
+  invalidateKeys(options?: { keyLabel?: string; orgId?: string }): Promise<void>;
+  /** Failures since the engine opened, by reason code and by operation. */
+  securityCounts(): Promise<SecurityCounts>;
   rotateBatch(layout: Layout, table: string, column: string, targetVersion: number, options?: { orgId?: string; after?: readonly string[] | null; limit?: number; targetEnvPrefix?: string }): Promise<Json>;
   validateBatch(layout: Layout, table: string, column: string, targetVersion: number, options?: { report?: Json | null; orgId?: string; after?: readonly string[] | null; limit?: number; targetEnvPrefix?: string }): Promise<{ report: Json; checks: Json[] | null }>;
   countSubjectValues(layout: Layout, table: string, column: string, options?: { orgId?: string; limit?: number }): Promise<{ committed: number; uncommitted: number; unverifiable: Json[] }>;
+}
+
+/** Failures since the engine opened (securityCounts). */
+export interface SecurityCounts {
+  since_ms: number;
+  failures: number;
+  by_reason: Record<string, number>;
+  by_operation: Record<string, number>;
 }
 
 /** A transition action (listActions). */
