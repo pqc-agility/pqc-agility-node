@@ -861,13 +861,14 @@ export class Erasure extends Handle {
   }
 
   /**
-   * Verifies the erasure event hash chain; rejects if an event was changed or inserted outside the
-   * library, if an event or the chain head is missing, or if the events written before the chain
-   * began changed. Returns `events` (chained events, all checked), `unchainedBeforeUpgrade`
-   * (events written before the database upgrade that added the chain: counted, not checked),
-   * `lastRowHash` and `lastErasureEventId`. Keep `lastRowHash` and `events` outside the database
-   * and compare them next time: a smaller count or an older hash means events were removed and
-   * the head was set back.
+   * Verifies the erasure event hash chain; rejects if an event was changed outside the library
+   * or inserted between two others, if an event or the chain head is missing, or if the events
+   * written before the chain began changed. Returns `events` (chained events, all checked),
+   * `unchainedBeforeUpgrade` (events written before the database upgrade that added the chain:
+   * counted, not checked), `lastRowHash` and `lastErasureEventId`. Keep `lastRowHash` and
+   * `events` outside the database: at the next verification the saved hash must still be in the
+   * chain as the hash of event number `events`; if not, or if `events` fell, events were removed
+   * and the head was set back.
    */
   async verifyEventChain() {
     const r = await this.call("verify_event_chain", {});
@@ -938,17 +939,29 @@ const TEXT_OPTIONS = new Set([
   "endpoint", "sessionId", "until", "trigger", "targetEnvPrefix", "mode",
 ]);
 
+// Options whose absence widens the call (every label, every open hold): given, they must hold a
+// value, so an undefined variable or a misspelt property read cannot widen it.
+const NARROWING_OPTIONS = new Set(["keyLabel", "legalHoldId"]);
+
 /** Checks the options object of a call (`undefined`: no options). A value passed in its place
- * (a hold id, an org, a key label) or a misspelt option name would otherwise be dropped without a
- * word, and the call would act on more than intended: both are refused with `invalid_request`. */
+ * (a hold id, an org, a key label), a misspelt option name, or a narrowing option set to
+ * `undefined` would otherwise be dropped without a word, and the call would act on more than
+ * intended: each is refused with `invalid_request`. */
 function checkOptions(name, options, names) {
   if (options === undefined) return {};
-  if (options === null || typeof options !== "object" || Array.isArray(options) || ArrayBuffer.isView(options)) {
-    throw new PqcaError("invalid_request", `${name} takes its options as an object: { ${names.join(", ")} }`);
+  const proto = options === null || typeof options !== "object" ? undefined : Object.getPrototypeOf(options);
+  if (proto !== Object.prototype && proto !== null) {
+    throw new PqcaError("invalid_request", `${name} takes its options as a plain object: { ${names.join(", ")} }`);
   }
   for (const [key, value] of Object.entries(options)) {
     if (!names.includes(key)) {
       throw new PqcaError("invalid_request", `${name} has no option ${key}; its options are: ${names.join(", ")}`);
+    }
+    if (NARROWING_OPTIONS.has(key) && (value === undefined || value === null)) {
+      throw new PqcaError(
+        "invalid_request",
+        `${name}: ${key} is ${value}; leave the option out to mean all, or give its value`,
+      );
     }
     if (TEXT_OPTIONS.has(key) && value !== undefined && value !== null && typeof value !== "string") {
       throw new PqcaError("invalid_request", `${name}: ${key} must be a string`);

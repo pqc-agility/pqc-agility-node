@@ -29,6 +29,10 @@ describe("with PostgreSQL", { skip }, () => {
     await assert.rejects(erasure.releaseLegalHold(subject, actor(), h1.legalHoldId), refused);
     await assert.rejects(erasure.releaseLegalHold(subject, actor(), { legalHoldID: h1.legalHoldId }), refused);
     await assert.rejects(erasure.setLegalHold(subject, "Hold", actor(), { orgId: 7 }), refused);
+    // An undefined hold id (a misspelt property read) or key label would mean every hold or label.
+    await assert.rejects(erasure.releaseLegalHold(subject, actor(), { legalHoldId: h1.legalHoldID }), refused);
+    await assert.rejects(erasure.requestErasure(subject, "DSR-U", "2026-12-30", actor(), { keyLabel: undefined }), refused);
+    await assert.rejects(erasure.releaseLegalHold(subject, actor(), new Map([["legalHoldId", h1.legalHoldId]])), refused);
     assert.deepEqual(await erasure.releaseLegalHold(subject, actor(), { legalHoldId: h1.legalHoldId }), {
       holdsReleased: 1,
       keys: 0,

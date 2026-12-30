@@ -153,7 +153,7 @@ export class Erasure extends Handle {
   processDue(today: string, actor: Actor, options?: { limit?: number }): Promise<Json[]>;
   cancelRequest(requestId: string, reason: string, actor: Actor): Promise<void>;
   reinstate(dataSubjectId: string, keyLabel: string, actor: Actor, options?: { orgId?: string }): Promise<number>;
-  /** Verifies the erasure event hash chain; rejects if an event was changed or inserted outside the library, or the chain head or an event is missing. Keep `lastRowHash` and `events` outside the database. */
+  /** Verifies the erasure event hash chain; rejects if an event was changed outside the library or inserted between two others, or the chain head or an event is missing. Keep `lastRowHash` and `events` outside the database: at the next verification the saved hash must still be in the chain as the hash of event number `events`. */
   verifyEventChain(): Promise<{ events: number; unchainedBeforeUpgrade: number; lastRowHash: string; lastErasureEventId: string | null }>;
   /** After a restore of the subject keys: checks the chain, then replays erasures and legal holds since the backup (Unix milliseconds, not later than now), recording `replayed` events under `actor`. */
   replayErasureEvents(sinceEpochMs: number | bigint, actor: Actor): Promise<{ keysDeleted: number; holdChanges: number }>;

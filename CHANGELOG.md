@@ -28,7 +28,7 @@ says what to check when you update. Changes in the Rust core itself are in its
   before).
 - The result of `sealFile` and `protectFile` includes `object_length`.
 - `erasure.verifyEventChain()` verifies the hash chain of erasure events: it rejects if an event
-  was changed or inserted outside the library, if an event or the chain head is missing, or if the
+  was changed outside the library or inserted between two others, if an event or the chain head is missing, or if the
   events written before the chain began changed. It resolves to `{ events, unchainedBeforeUpgrade,
   lastRowHash, lastErasureEventId }`; keep the hash and count outside the database and compare them
   next time.
@@ -43,8 +43,11 @@ says what to check when you update. Changes in the Rust core itself are in its
 - **Options are checked.** Every method that takes an options object refuses, with
   `invalid_request`, a plain value in its place (`releaseLegalHold(subject, actor, holdId)` used to
   drop the id and release every hold of the subject), an option name it does not know, and an
-  identifier option (`orgId`, `keyLabel`, `legalHoldId`, `fileId`, ...) that is not a string. Check
-  calls that pass options built for something else.
+  identifier option (`orgId`, `keyLabel`, `legalHoldId`, `fileId`, ...) that is not a string.
+  `keyLabel` and `legalHoldId`, whose absence means every label or every open hold, are refused
+  when given as `undefined` or `null` (a misspelt property read would otherwise widen the call):
+  leave them out to mean all. Options must be a plain object (not a `Map`, `Date` or class
+  instance). Check calls that pass options built for something else.
 - **Legal holds and erasure.** A key created while a legal hold is open starts out held, and an
   erasure request defers while any hold record of the subject is open. Placing a hold on a subject
   whose keys were held without a record (before this release) first records that hold, so releasing
