@@ -7,12 +7,34 @@ import { describe, test } from "node:test";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import { randomBytes } from "node:crypto";
 import { Readable } from "node:stream";
-import { Engine, PqcaError, Provisioning } from "../src/index.js";
+import { Engine, Erasure, PqcaError, Provisioning } from "../src/index.js";
 import { WITH_PG, actor, config, roleEnv, uuid7 } from "./helpers.js";
 
 const skip = WITH_PG ? false : "PQCA_TEST_PG_HOST / PQCA_TEST_PG_PORT not set";
 
 describe("with PostgreSQL", { skip }, () => {
+  test("erasure event chain", async () => {
+    roleEnv("PQCA_NODE_ERA", "pqca_erase", "erase-test-only");
+    await using erasure = await Erasure.open(config("PQCA_NODE_ERA"));
+    const subject = uuid7();
+    await erasure.setRetention(subject, "node-chain", actor(), { until: "2030-01-01" });
+    // Two holds on one subject: each has its own record; releasing one leaves the other.
+    const h1 = await erasure.setLegalHold(subject, "Litigation hold LH-1", actor());
+    const h2 = await erasure.setLegalHold(subject, "Regulator hold RH-1", actor());
+    assert.notEqual(h1.legalHoldId, h2.legalHoldId);
+    assert.deepEqual(await erasure.releaseLegalHold(subject, actor(), { legalHoldId: h1.legalHoldId }), {
+      holdsReleased: 1,
+      keys: 0,
+    });
+    assert.equal((await erasure.releaseLegalHold(subject, actor())).holdsReleased, 1);
+    const report = await erasure.verifyEventChain();
+    assert.ok(report.events >= 5, JSON.stringify(report));
+    assert.equal(report.unchainedBeforeUpgrade, 0);
+    // Replay checks the chain first; the counts cover the whole database.
+    const replay = await erasure.replayErasureEvents(0n);
+    assert.deepEqual(Object.keys(replay), ["keysDeleted", "holdChanges"]);
+  });
+
   test("provision, protect, search, open", async () => {
     roleEnv("PQCA_NODE_POL", "pqca_pol", "pol-test-only");
     roleEnv("PQCA_NODE_PROV", "pqca_prov", "prov-test-only");

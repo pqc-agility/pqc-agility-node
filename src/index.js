@@ -755,16 +755,30 @@ export class Erasure extends Handle {
     return Number(r.released);
   }
 
-  /** Places a legal hold on every key of a data subject; resolves to the number of keys. */
+  /**
+   * Places a legal hold on a data subject: records it, with its own identifier, and holds every
+   * key of the subject; erasure waits until every hold on the subject is released. Resolves to
+   * `{ legalHoldId, keys }` (keys held).
+   */
   async setLegalHold(dataSubjectId, reason, actor, { orgId } = {}) {
     const r = await this.call("set_legal_hold", { org_id: opt(orgId), data_subject_id: dataSubjectId, reason, actor });
-    return Number(r.keys);
+    return { legalHoldId: r.legal_hold_id, keys: Number(r.keys) };
   }
 
-  /** Releases a legal hold; a waiting erasure runs at the next processDue. */
-  async releaseLegalHold(dataSubjectId, actor, { orgId } = {}) {
-    const r = await this.call("release_legal_hold", { org_id: opt(orgId), data_subject_id: dataSubjectId, actor });
-    return Number(r.keys);
+  /**
+   * Releases the hold `legalHoldId`, or every open hold of the subject when it is not given. The
+   * keys stay held while another hold is open; otherwise a waiting erasure runs at the next
+   * processDue. Resolves to `{ holdsReleased, keys }` (keys released: 0 while another hold stays
+   * open).
+   */
+  async releaseLegalHold(dataSubjectId, actor, { orgId, legalHoldId } = {}) {
+    const r = await this.call("release_legal_hold", {
+      org_id: opt(orgId),
+      data_subject_id: dataSubjectId,
+      legal_hold_id: opt(legalHoldId),
+      actor,
+    });
+    return { holdsReleased: Number(r.holds_released), keys: Number(r.keys) };
   }
 
   /** Requests erasure (no `keyLabel`: every label): erases what nothing keeps, defers the rest. */
@@ -798,6 +812,28 @@ export class Erasure extends Handle {
       actor,
     });
     return Number(r.reinstated);
+  }
+
+  /**
+   * Verifies the erasure event hash chain; rejects if an event was changed, removed, or inserted
+   * outside the library. Returns `events` (chained events, all checked) and
+   * `unchainedBeforeUpgrade` (events written before the database upgrade that added the chain:
+   * counted, not checked).
+   */
+  async verifyEventChain() {
+    const r = await this.call("verify_event_chain", {});
+    return { events: Number(r.events), unchainedBeforeUpgrade: Number(r.unchained_before_upgrade) };
+  }
+
+  /**
+   * After a restore of the subject keys from a backup taken at `sinceEpochMs` (milliseconds since
+   * the Unix epoch; a number or a bigint): verifies the event chain first (rejects if it fails),
+   * then deletes again every key erased since and every key with a tombstone, and sets legal holds
+   * again from the hold records. Safe to repeat. Resolves to `{ keysDeleted, holdChanges }`.
+   */
+  async replayErasureEvents(sinceEpochMs) {
+    const r = await this.call("replay_erasure_events", { since_epoch_ms: String(sinceEpochMs) });
+    return { keysDeleted: Number(r.keys_deleted), holdChanges: Number(r.hold_changes) };
   }
 }
 

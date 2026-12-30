@@ -147,12 +147,16 @@ export class Erasure extends Handle {
   setRetention(dataSubjectId: string, basisRef: string, actor: Actor, options?: { orgId?: string; keyLabel?: string; until?: string; trigger?: string; days?: number }): Promise<string>;
   recordTrigger(dataSubjectId: string, triggerName: string, occurredOn: string, actor: Actor, options?: { orgId?: string }): Promise<number>;
   releaseRetention(dataSubjectId: string, basisRef: string, actor: Actor, options?: { orgId?: string; keyLabel?: string }): Promise<number>;
-  setLegalHold(dataSubjectId: string, reason: string, actor: Actor, options?: { orgId?: string }): Promise<number>;
-  releaseLegalHold(dataSubjectId: string, actor: Actor, options?: { orgId?: string }): Promise<number>;
+  setLegalHold(dataSubjectId: string, reason: string, actor: Actor, options?: { orgId?: string }): Promise<{ legalHoldId: string; keys: number }>;
+  releaseLegalHold(dataSubjectId: string, actor: Actor, options?: { orgId?: string; legalHoldId?: string }): Promise<{ holdsReleased: number; keys: number }>;
   requestErasure(dataSubjectId: string, requestRef: string, today: string, actor: Actor, options?: { orgId?: string; keyLabel?: string }): Promise<Json>;
   processDue(today: string, actor: Actor, options?: { limit?: number }): Promise<Json[]>;
   cancelRequest(requestId: string, reason: string, actor: Actor): Promise<void>;
   reinstate(dataSubjectId: string, keyLabel: string, actor: Actor, options?: { orgId?: string }): Promise<number>;
+  /** Verifies the erasure event hash chain; rejects if an event was changed, removed, or inserted outside the library. */
+  verifyEventChain(): Promise<{ events: number; unchainedBeforeUpgrade: number }>;
+  /** After a restore of the subject keys: checks the chain, then replays erasures and legal holds since the backup. */
+  replayErasureEvents(sinceEpochMs: number | bigint): Promise<{ keysDeleted: number; holdChanges: number }>;
 }
 
 /** "whole_file" checks every chunk before writing any plaintext; "progressive" writes each
