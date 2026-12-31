@@ -135,8 +135,16 @@ describe("with PostgreSQL", { skip }, () => {
         assert.equal(cp.chain_name, "data_subject_erasure_events");
         assert.equal(cp.event_count, String(report.events));
         assert.ok((await erasure.erasureCheckpoints()).some((c) => JSON.stringify(c) === JSON.stringify(cp)));
-        const checked = await erasure.verifyEventChainWithCheckpoints([cp], { includeStored: true, previous: report });
-        assert.deepEqual(checked, { ...report, checkpointsChecked: 2 });
+        // Stored checkpoints too: those of other runs in a shared database are under keys not
+        // trusted here, and are refused.
+        const stored = await erasure.erasureCheckpoints();
+        if (stored.every((c) => c.signer_key_id === key.signer_key_id)) {
+          const checked = await erasure.verifyEventChainWithCheckpoints([cp], { includeStored: true, previous: report });
+          assert.deepEqual(checked, { ...report, checkpointsChecked: 1 + stored.length });
+        } else {
+          await assert.rejects(erasure.verifyEventChainWithCheckpoints([cp], { includeStored: true }), PqcaError);
+        }
+        assert.deepEqual(await erasure.verifyEventChainWithCheckpoints([cp], { previous: report }), { ...report, checkpointsChecked: 1 });
         const past = { ...cp, event_count: String(report.events + 1) };
         await assert.rejects(erasure.verifyEventChainWithCheckpoints([past]), PqcaError);
         const refused = { name: "PqcaError", reason: "invalid_request" };
