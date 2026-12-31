@@ -43,8 +43,15 @@ for role in POL:pqca_pol:pol PROV:pqca_prov:prov ERASE:pqca_erase:erase DB:pqca_
   done
 done
 examples=("$@")
-[ ${#examples[@]} -gt 0 ] || examples=(fields envelope erasure rotation messages cbom files core)
+[ ${#examples[@]} -gt 0 ] || examples=(sign fields envelope erasure rotation messages cbom files core)
 for example in "${examples[@]}"; do
   echo "== $example"
-  "$node" "examples/$example.mjs"
+  if [ "$example" = sign ]; then
+    # The website's first program: what it prints is the check.
+    out=$("$node" "examples/sign.mjs")
+    echo "$out"
+    [ "$out" = "$(printf 'true\nfalse')" ] || { echo "sign printed something else"; exit 1; }
+  else
+    "$node" "examples/$example.mjs"
+  fi
 done
