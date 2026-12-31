@@ -389,7 +389,7 @@ describe("with PostgreSQL", { skip }, () => {
     const job = async (today) => {
       const mine = [];
       for (let i = 0; i < 50; i++) {
-        const batch = await erasure.processDue(today, actor(), { allowFutureDay: true });
+        const batch = await erasure.processDue(today, actor(), { simulateFutureDate: true });
         if (batch.length === 0) return mine;
         mine.push(...batch.filter((e) => e.data_subject_id === subject));
       }
@@ -400,7 +400,7 @@ describe("with PostgreSQL", { skip }, () => {
     const early = { name: "PqcaError", reason: "invalid_request" };
     await assert.rejects(erasure.processDue("2032-01-01", actor()), early);
     await assert.rejects(erasure.requestErasureAllLabels(subject, "NODE-DSR-3", "2032-01-01", actor(), { orgId: org }), early);
-    await assert.rejects(erasure.processDue("2032-01-01", actor(), { allowFutureDay: "yes" }), early);
+    await assert.rejects(erasure.processDue("2032-01-01", actor(), { simulateFutureDate: "yes" }), early);
     assert.equal(await opens("tax_id", taxId), "ABCDE1234F");
 
     // Today in the erasure time zone (none configured: the UTC date), and the job without a date.
@@ -410,7 +410,7 @@ describe("with PostgreSQL", { skip }, () => {
     assert.ok([day(0), day(-1)].includes(await erasure.today()));
     assert.equal(await erasure.timeZone(), null);
     assert.ok(Array.isArray(await erasure.processDueToday(actor(), { limit: 1 })));
-    await assert.rejects(erasure.processDueToday(actor(), { allowFutureDay: true }), early);
+    await assert.rejects(erasure.processDueToday(actor(), { simulateFutureDate: true }), early);
     {
       await using zoned = await Erasure.open(config("PQCA_NODE_ERA", { erasure: { time_zone: "Pacific/Kiritimati" } }));
       assert.equal(await zoned.timeZone(), "Pacific/Kiritimati");

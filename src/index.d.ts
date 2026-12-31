@@ -154,13 +154,13 @@ export class Erasure extends Handle {
   /**
    * `today` is today's date (see today()): a later day is refused (`invalid_request`), as it would
    * erase data before its retention ends; exactly with `erasure.time_zone`, and with one day of
-   * tolerance without it (today is then the UTC date). `allowFutureDay` is only for tests that move
+   * tolerance without it (today is then the UTC date). `simulateFutureDate` is only for tests that move
    * time forward (also for requestErasureAllLabels and processDue).
    */
-  requestErasure(dataSubjectId: string, keyLabel: string, requestRef: string, today: string, actor: Actor, options?: { orgId?: string; allowFutureDay?: boolean }): Promise<Json>;
-  requestErasureAllLabels(dataSubjectId: string, requestRef: string, today: string, actor: Actor, options?: { orgId?: string; allowFutureDay?: boolean }): Promise<Json>;
+  requestErasure(dataSubjectId: string, keyLabel: string, requestRef: string, today: string, actor: Actor, options?: { orgId?: string; simulateFutureDate?: boolean }): Promise<Json>;
+  requestErasureAllLabels(dataSubjectId: string, requestRef: string, today: string, actor: Actor, options?: { orgId?: string; simulateFutureDate?: boolean }): Promise<Json>;
   /** Erases what is due on a given day: for catching up a missed day; a daily job calls processDueToday. */
-  processDue(today: string, actor: Actor, options?: { limit?: number; allowFutureDay?: boolean }): Promise<Json[]>;
+  processDue(today: string, actor: Actor, options?: { limit?: number; simulateFutureDate?: boolean }): Promise<Json[]>;
   /** The daily job: processDue for today's date in the configured erasure time zone (UTC without one). */
   processDueToday(actor: Actor, options?: { limit?: number }): Promise<Json[]>;
   /** Today's date (YYYY-MM-DD) in the configured erasure time zone (`erasure.time_zone`, an IANA name; UTC without one). */

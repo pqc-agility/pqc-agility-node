@@ -89,7 +89,7 @@ console.log(`tax ID: ${await opens("tax_id", taxId)}`);
 // request and erases the rest. A request passes today's date (erasure.today()): a later day is
 // refused, as it would erase data early. This example moves time forward to 2032, so it asks for
 // that explicitly.
-const done = await erasure.requestErasureAllLabels(customer, "DSR-2026-001", "2032-01-01", operator, { orgId: org, allowFutureDay: true });
+const done = await erasure.requestErasureAllLabels(customer, "DSR-2026-001", "2032-01-01", operator, { orgId: org, simulateFutureDate: true });
 console.log(`erased on 2032-01-01: ${JSON.stringify(done.erased)}`);
 const taxNow = await opens("tax_id", taxId);
 console.log(`tax ID: ${taxNow}`);
