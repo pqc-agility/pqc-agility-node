@@ -61,7 +61,7 @@ try {
     await db.query(
       "INSERT INTO app_service_example.customers_example (customer_id, org_id, display_name, email, email_ds, " +
         "email_bi, key_label, key_version, created_datetime, created_datetime_epoch) " +
-        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now(), 0)",
+        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() AT TIME ZONE 'UTC', CAST(EXTRACT(EPOCH FROM now()) * 1000 AS bigint))",
       [customer, org, `Customer ${i}`, stored.ciphertext, stored.signature, stored.blind_index, stored.key_label, stored.key_version],
     );
     customers.push(customer);
