@@ -2,7 +2,9 @@
 # Runs the examples against PostgreSQL 19 over TLS in a container on this machine, then removes it.
 # Usage: PQCA_LIBRARY=/path/to/libpqc_agility.so examples/run.sh [example ...]   (default: all)
 # RUNTIME=nerdctl uses nerdctl instead of docker; NODE picks the Node.js binary (default node).
-# The rotation example writes its rows with pg (a development dependency: run npm install first).
+# The rotation and first-column examples write their rows with pg (a development dependency: run npm
+# install first). first-column is the website's "Protect your first column" program; its table is
+# examples/first-column.sql.
 # In CI the database already runs: CI=1 skips starting it and uses PQCA_TEST_PG_* instead.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -26,7 +28,8 @@ if [ -z "${CI:-}" ]; then
     'mkdir -p /certs; cp /tls/server.* /certs/; chmod 600 /certs/server.key; chown -R postgres /certs;
      exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/certs/server.crt -c ssl_key_file=/certs/server.key' >/dev/null
   for _ in $(seq 1 60); do "$rt" exec $db psql -qAt -h127.0.0.1 -Upostgres -dpqca -c "SELECT 1" >/dev/null 2>&1 && break; sleep 1; done
-  for f in rust/spec/schema/postgresql/0*.sql rust/spec/policy-packs/core/2026.12.6/pack.postgresql.sql rust/ci/postgres-test-users.sql; do
+  for f in rust/spec/schema/postgresql/0*.sql rust/spec/policy-packs/core/2026.12.6/pack.postgresql.sql rust/ci/postgres-test-users.sql \
+    examples/first-column-roles.sql examples/first-column.sql; do
     "$rt" exec -i $db psql -q -v ON_ERROR_STOP=1 -h127.0.0.1 -Upostgres -dpqca < "$f" >/dev/null 2>&1
   done
   ca=$tls/ca.crt; command -v cygpath >/dev/null && ca=$(cygpath -m "$ca") # a Windows path on Git Bash
@@ -42,8 +45,10 @@ for role in POL:pqca_pol:pol PROV:pqca_prov:prov ERASE:pqca_erase:erase DB:pqca_
     export "PQCA_${prefix}_${setting}"
   done
 done
+export PQCA_DB_DATABASE=pqca
+
 examples=("$@")
-[ ${#examples[@]} -gt 0 ] || examples=(sign fields envelope erasure rotation messages cbom files core)
+[ ${#examples[@]} -gt 0 ] || examples=(sign first-column fields envelope erasure rotation messages cbom files core)
 for example in "${examples[@]}"; do
   echo "== $example"
   if [ "$example" = sign ]; then
@@ -51,6 +56,15 @@ for example in "${examples[@]}"; do
     out=$("$node" "examples/sign.mjs")
     echo "$out"
     [ "$out" = "$(printf 'true\nfalse')" ] || { echo "sign printed something else"; exit 1; }
+  elif [ "$example" = first-column ]; then
+    # The website's "Protect your first column" program, run as the guide says: from a folder with
+    # pqca.json (the table comes from first-column.sql, loaded with the schema).
+    work=$(mktemp -d)
+    cp examples/config/development.json "$work/pqca.json"
+    out=$(cd "$work" && "$node" "$OLDPWD/examples/first-column.mjs")
+    rm -rf "$work"
+    echo "$out"
+    [[ "$out" =~ ^customer\ [0-9a-f-]{36}:\ \+919876543210$ ]] || { echo "first-column printed something else"; exit 1; }
   else
     "$node" "examples/$example.mjs"
   fi
