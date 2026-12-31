@@ -35,6 +35,9 @@ describe("with PostgreSQL", { skip }, () => {
     // Options: only a plain object with known names and values of the right type.
     await assert.rejects(erasure.releaseLegalHold(subject, h1.legalHoldId, actor(), { legalHoldId: h1.legalHoldId }), refused);
     await assert.rejects(erasure.releaseAllLegalHolds(subject, actor(), h1.legalHoldId), refused);
+    // An "all" method with an extra argument (a label or hold id meant to narrow it) is refused.
+    await assert.rejects(erasure.releaseAllLegalHolds(subject, actor(), {}, h1.legalHoldId), refused);
+    await assert.rejects(erasure.requestErasureAllLabels(subject, "DSR-U", "2026-12-30", actor(), {}, "x"), refused);
     await assert.rejects(erasure.releaseAllLegalHolds(subject, actor(), new Map([["orgId", "x"]])), refused);
     await assert.rejects(erasure.setLegalHold(subject, "Hold", actor(), { orgId: 7 }), refused);
     assert.deepEqual(await erasure.releaseLegalHold(subject, h1.legalHoldId, actor()), {
@@ -48,9 +51,14 @@ describe("with PostgreSQL", { skip }, () => {
     assert.match(report.lastRowHash, /^[0-9a-f]{64}$/);
     assert.ok(report.lastErasureEventId);
     // A report kept from an earlier verification is checked against the chain.
-    assert.deepEqual(await erasure.verifyEventChain(report), report);
-    await assert.rejects(erasure.verifyEventChain({ ...report, events: report.events + 1 }), { name: "PqcaError" });
-    await assert.rejects(erasure.verifyEventChain({ events: "7", lastRowHash: report.lastRowHash }), refused);
+    assert.deepEqual(await erasure.verifyEventChainWith(report), report);
+    await assert.rejects(erasure.verifyEventChainWith({ ...report, events: report.events + 1 }), { name: "PqcaError" });
+    await assert.rejects(erasure.verifyEventChainWith({ events: "7", lastRowHash: report.lastRowHash }), refused);
+    // A missing earlier report is refused, never read as "no earlier report"; so is a report
+    // passed to the method without one.
+    await assert.rejects(erasure.verifyEventChainWith(undefined), refused);
+    await assert.rejects(erasure.verifyEventChainWith(null), refused);
+    await assert.rejects(erasure.verifyEventChain(report), refused);
     // Replay checks the chain first; the counts cover the whole database.
     const replay = await erasure.replayErasureEvents(since, actor());
     assert.deepEqual(Object.keys(replay), ["keysDeleted", "holdChanges"]);
@@ -58,6 +66,12 @@ describe("with PostgreSQL", { skip }, () => {
     for (const bad of [Math.floor(since / 1000), since + 3_600_000]) {
       await assert.rejects(erasure.replayErasureEvents(bad, actor()), refused);
     }
+    // A retention rule of one label needs the label; the subject-wide rule has its own method.
+    await assert.rejects(erasure.releaseRetention(subject, undefined, "node-chain", actor()), refused);
+    await assert.rejects(erasure.releaseRetention(subject, "node-chain", actor(), { keyLabel: "x" }), refused);
+    assert.equal(await erasure.releaseRetention(subject, "node-none", "node-chain", actor()), 0);
+    await assert.rejects(erasure.releaseSubjectRetention(subject, "node-chain", actor(), {}, "node-none"), refused);
+    assert.equal(await erasure.releaseSubjectRetention(subject, "node-chain", actor()), 1);
   });
 
   test("provision, protect, search, open", async () => {

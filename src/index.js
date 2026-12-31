@@ -783,9 +783,28 @@ export class Erasure extends Handle {
     return Number(r.constraints);
   }
 
-  /** Releases a retention rule; resolves to the number released. */
-  async releaseRetention(dataSubjectId, basisRef, actor, options) {
-    const { orgId, keyLabel } = checkOptions("releaseRetention", options, ["orgId", "keyLabel"]);
+  /**
+   * Releases the retention rule `basisRef` of the subject's label `keyLabel`; for a rule set
+   * without a label, which covers every label of the subject, call releaseSubjectRetention.
+   * Resolves to the number released.
+   */
+  async releaseRetention(dataSubjectId, keyLabel, basisRef, actor, options) {
+    requireText("releaseRetention", "keyLabel", keyLabel);
+    const { orgId } = checkOptions("releaseRetention", options, ["orgId"]);
+    return this.#releaseRetention(dataSubjectId, keyLabel, basisRef, actor, orgId);
+  }
+
+  /**
+   * Releases the retention rule `basisRef` set without a label (it covers every label of the
+   * subject); resolves to the number released.
+   */
+  async releaseSubjectRetention(dataSubjectId, basisRef, actor, options) {
+    noExtraArguments("releaseSubjectRetention", arguments.length, 4);
+    const { orgId } = checkOptions("releaseSubjectRetention", options, ["orgId"]);
+    return this.#releaseRetention(dataSubjectId, undefined, basisRef, actor, orgId);
+  }
+
+  async #releaseRetention(dataSubjectId, keyLabel, basisRef, actor, orgId) {
     const r = await this.call("release_retention", {
       org_id: opt(orgId),
       data_subject_id: dataSubjectId,
@@ -824,6 +843,7 @@ export class Erasure extends Handle {
    * existed. Resolves to `{ holdsReleased, keys }`.
    */
   async releaseAllLegalHolds(dataSubjectId, actor, options) {
+    noExtraArguments("releaseAllLegalHolds", arguments.length, 3);
     const { orgId } = checkOptions("releaseAllLegalHolds", options, ["orgId"]);
     return this.#releaseHolds(dataSubjectId, undefined, actor, orgId);
   }
@@ -850,6 +870,7 @@ export class Erasure extends Handle {
 
   /** Requests erasure of every key of the subject (every label), as requestErasure does for one. */
   async requestErasureAllLabels(dataSubjectId, requestRef, today, actor, options) {
+    noExtraArguments("requestErasureAllLabels", arguments.length, 5);
     const { orgId } = checkOptions("requestErasureAllLabels", options, ["orgId"]);
     return this.#requestErasure(dataSubjectId, undefined, requestRef, today, actor, orgId);
   }
@@ -891,30 +912,43 @@ export class Erasure extends Handle {
   /**
    * Verifies the erasure event hash chain; rejects if an event was changed outside the library
    * or inserted between two others, if an event or the chain head is missing, if the events
-   * written before the chain began changed, or if a legal hold record has no event for its
-   * placement or release. Returns `events` (chained events, all checked),
+   * written before the chain began changed, or if a legal hold record has no matching event for
+   * its placement or release. Returns `events` (chained events, all checked),
    * `unchainedBeforeUpgrade` (events written before the database upgrade that added the chain:
-   * counted, not checked), `lastRowHash` and `lastErasureEventId`.
-   *
-   * Keep the result outside the database and pass it as `previous` next time: its `lastRowHash`
-   * must still be the hash of event number `events`, so events removed with the chain head set
-   * back to match reject too (only those two properties are read).
+   * counted, not checked), `lastRowHash` and `lastErasureEventId`. Keep the result outside the
+   * database and pass it to verifyEventChainWith next time.
    */
-  async verifyEventChain(previous) {
-    const request = {};
-    if (previous !== undefined) {
-      if (
-        previous === null || typeof previous !== "object" ||
-        !Number.isSafeInteger(previous.events) || previous.events < 0 || typeof previous.lastRowHash !== "string"
-      ) {
-        throw new PqcaError(
-          "invalid_request",
-          "verifyEventChain takes a report from an earlier verification: { events, lastRowHash }",
-        );
-      }
-      request.previous_events = previous.events;
-      request.previous_last_row_hash = previous.lastRowHash;
+  async verifyEventChain(...args) {
+    if (args.length > 0) {
+      throw new PqcaError(
+        "invalid_request",
+        "verifyEventChain takes no arguments; to check against an earlier report, call verifyEventChainWith",
+      );
     }
+    return this.#eventChain({});
+  }
+
+  /**
+   * verifyEventChain, and also checks the chain against `previous`, the result of an earlier
+   * verification kept outside the database: its `lastRowHash` must still be the hash of event
+   * number `events`, so events removed up to that position with the chain head set back to match
+   * reject too (only those two properties are read). A missing report (`undefined`, `null`) is
+   * refused, never read as "no earlier report".
+   */
+  async verifyEventChainWith(previous) {
+    if (
+      previous === null || typeof previous !== "object" ||
+      !Number.isSafeInteger(previous.events) || previous.events < 0 || typeof previous.lastRowHash !== "string"
+    ) {
+      throw new PqcaError(
+        "invalid_request",
+        "verifyEventChainWith needs the result of an earlier verification: { events, lastRowHash }; without one, call verifyEventChain",
+      );
+    }
+    return this.#eventChain({ previous_events: previous.events, previous_last_row_hash: previous.lastRowHash });
+  }
+
+  async #eventChain(request) {
     const r = await this.call("verify_event_chain", request);
     return {
       events: Number(r.events),
@@ -989,6 +1023,17 @@ const NARROWING_OPTIONS = new Set(["keyLabel", "legalHoldId"]);
 
 /** A value that narrows a call to one hold or one label: a missing one (`undefined` from a
  * misspelt property, say) must not turn the call into one over every hold or label. */
+// A call to an "all" method with more arguments than it takes was meant for the narrow method
+// (an extra label or hold id): refused, as JavaScript would otherwise drop the extra argument.
+function noExtraArguments(method, given, max) {
+  if (given > max) {
+    throw new PqcaError(
+      "invalid_request",
+      `${method} takes at most ${max} arguments; to narrow the call to one label or hold, use the method that takes it`,
+    );
+  }
+}
+
 function requireText(name, key, value) {
   if (typeof value !== "string" || value === "") {
     throw new PqcaError(

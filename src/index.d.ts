@@ -146,7 +146,8 @@ export class Erasure extends Handle {
   static open(config: Config): Promise<Erasure>;
   setRetention(dataSubjectId: string, basisRef: string, actor: Actor, options?: { orgId?: string; keyLabel?: string; until?: string; trigger?: string; days?: number }): Promise<string>;
   recordTrigger(dataSubjectId: string, triggerName: string, occurredOn: string, actor: Actor, options?: { orgId?: string }): Promise<number>;
-  releaseRetention(dataSubjectId: string, basisRef: string, actor: Actor, options?: { orgId?: string; keyLabel?: string }): Promise<number>;
+  releaseRetention(dataSubjectId: string, keyLabel: string, basisRef: string, actor: Actor, options?: { orgId?: string }): Promise<number>;
+  releaseSubjectRetention(dataSubjectId: string, basisRef: string, actor: Actor, options?: { orgId?: string }): Promise<number>;
   setLegalHold(dataSubjectId: string, reason: string, actor: Actor, options?: { orgId?: string }): Promise<{ legalHoldId: string; keys: number }>;
   releaseLegalHold(dataSubjectId: string, legalHoldId: string, actor: Actor, options?: { orgId?: string }): Promise<{ holdsReleased: number; keys: number }>;
   releaseAllLegalHolds(dataSubjectId: string, actor: Actor, options?: { orgId?: string }): Promise<{ holdsReleased: number; keys: number }>;
@@ -155,8 +156,10 @@ export class Erasure extends Handle {
   processDue(today: string, actor: Actor, options?: { limit?: number }): Promise<Json[]>;
   cancelRequest(requestId: string, reason: string, actor: Actor): Promise<void>;
   reinstate(dataSubjectId: string, keyLabel: string, actor: Actor, options?: { orgId?: string }): Promise<number>;
-  /** Verifies the erasure event hash chain; rejects if an event was changed outside the library or inserted between two others, or the chain head or an event is missing. Keep `lastRowHash` and `events` outside the database: at the next verification the saved hash must still be in the chain as the hash of event number `events`. */
-  verifyEventChain(previous?: { events: number; lastRowHash: string }): Promise<{ events: number; unchainedBeforeUpgrade: number; lastRowHash: string; lastErasureEventId: string | null }>;
+  /** Verifies the erasure event hash chain; rejects if an event was changed outside the library or inserted between two others, or the chain head or an event is missing. Keep `lastRowHash` and `events` of the result outside the database, for `verifyEventChainWith`. Takes no arguments. */
+  verifyEventChain(): Promise<{ events: number; unchainedBeforeUpgrade: number; lastRowHash: string; lastErasureEventId: string | null }>;
+  /** `verifyEventChain`, and also checks the chain against `previous`, the result of an earlier verification kept outside the database: its `lastRowHash` must still be the hash of event number `events`. A missing or malformed report is refused (`invalid_request`). Until you have a real report, call `verifyEventChain`. */
+  verifyEventChainWith(previous: { events: number; lastRowHash: string }): Promise<{ events: number; unchainedBeforeUpgrade: number; lastRowHash: string; lastErasureEventId: string | null }>;
   /** After a restore of the subject keys: checks the chain, then replays erasures and legal holds since the backup (Unix milliseconds, not later than now), recording `replayed` events under `actor`. */
   replayErasureEvents(sinceEpochMs: number | bigint, actor: Actor): Promise<{ keysDeleted: number; holdChanges: number }>;
 }
