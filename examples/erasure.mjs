@@ -15,7 +15,9 @@
 //
 // Run: examples/run.sh erasure (see the README).
 import { randomBytes } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Actor, Engine, Erasure, PqcaError, Provisioning } from "@pqc-agility/pqc-agility";
 
 const config = JSON.parse(await readFile(configFile(), "utf8"));
@@ -89,6 +91,30 @@ console.log(`erased on 2032-01-01: ${JSON.stringify(done.erased)}`);
 const taxNow = await opens("tax_id", taxId);
 console.log(`tax ID: ${taxNow}`);
 if (!taxNow.startsWith("refused")) throw new Error("an erased value opened");
+
+// ---- Evidence: a signed checkpoint of the erasure event chain
+// Every erasure and hold is an event in a hash chain. A checkpoint signs the chain's position
+// with a key the database cannot use, so someone with database access cannot rebuild or shorten
+// the chain unnoticed. In production the signer is a KMS key (audit_checkpoints.signer) and the
+// trusted public keys come from configuration; this example generates a key file for itself.
+const key = await (async () => {
+  await using provisioning = await Provisioning.open(withDatabase(config, "PQCA_PROV"));
+  return provisioning.generateCheckpointKey();
+})();
+const dir = await mkdtemp(join(tmpdir(), "pqca-example-"));
+try {
+  const path = join(dir, "checkpoint-key.json");
+  await writeFile(path, key.key_file, { mode: 0o600 });
+  await using evidence = await Erasure.open({
+    ...withDatabase(config, "PQCA_ERASE"),
+    audit_checkpoints: { signer: { kind: "key_file", path }, trusted_keys: { [key.signer_key_id]: key.public_key_b64 } },
+  });
+  const checkpoint = await evidence.writeErasureCheckpoint(); // keep a copy outside the database
+  const report = await evidence.verifyEventChainWithCheckpoints([checkpoint]);
+  console.log(`erasure event chain intact: ${report.events} events, ${report.checkpointsChecked} checkpoint checked`);
+} finally {
+  await rm(dir, { recursive: true, force: true });
+}
 
 function configFile() {
   return process.env.PQCA_CONFIG || new URL("config/development.json", import.meta.url);

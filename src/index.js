@@ -948,14 +948,61 @@ export class Erasure extends Handle {
     return this.#eventChain({ previous_events: previous.events, previous_last_row_hash: previous.lastRowHash });
   }
 
+  /**
+   * verifyEventChain (with `options.previous`: verifyEventChainWith), and also checks the chain
+   * against signed checkpoints (the objects writeErasureCheckpoint returned, kept outside the
+   * database), and with `options.includeStored` also the stored ones; signatures are checked
+   * under `audit_checkpoints.trusted_keys`. Rejects on a rebuilt chain, removed events, an
+   * unknown key, a checkpoint of the audit chain, or one past the end of the chain. Resolves to
+   * the verifyEventChain result plus `checkpointsChecked`.
+   */
+  async verifyEventChainWithCheckpoints(checkpoints, options) {
+    if (!Array.isArray(checkpoints)) {
+      throw new PqcaError("invalid_request", "verifyEventChainWithCheckpoints needs a list of checkpoints (it may be empty)");
+    }
+    const { includeStored = false, previous } = checkOptions(
+      "verifyEventChainWithCheckpoints", options, ["includeStored", "previous"],
+    );
+    const request = { checkpoints: [...checkpoints], include_stored: includeStored };
+    if (previous !== undefined) {
+      if (
+        previous === null || typeof previous !== "object" ||
+        !Number.isSafeInteger(previous.events) || previous.events < 0 || typeof previous.lastRowHash !== "string"
+      ) {
+        throw new PqcaError(
+          "invalid_request",
+          "options.previous is the result of an earlier verification: { events, lastRowHash }",
+        );
+      }
+      request.previous_events = previous.events;
+      request.previous_last_row_hash = previous.lastRowHash;
+    }
+    return this.#eventChain(request);
+  }
+
+  /** Writes a signed checkpoint of the erasure event chain with `audit_checkpoints.signer` (one
+   * signer serves both chains). Keep the returned object outside the database. */
+  async writeErasureCheckpoint() {
+    return this.call("write_erasure_checkpoint", {});
+  }
+
+  /** The checkpoints stored in `data_subject_erasure_checkpoints`, oldest first. */
+  async erasureCheckpoints() {
+    return [...(await this.call("erasure_checkpoints", {})).checkpoints];
+  }
+
   async #eventChain(request) {
     const r = await this.call("verify_event_chain", request);
-    return {
+    const report = {
       events: Number(r.events),
       unchainedBeforeUpgrade: Number(r.unchained_before_upgrade),
       lastRowHash: r.last_row_hash,
       lastErasureEventId: r.last_erasure_event_id ?? null,
     };
+    if ("checkpoints" in request) {
+      report.checkpointsChecked = Number(r.checkpoints_checked);
+    }
+    return report;
   }
 
   /**

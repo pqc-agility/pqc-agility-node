@@ -160,6 +160,12 @@ export class Erasure extends Handle {
   verifyEventChain(): Promise<{ events: number; unchainedBeforeUpgrade: number; lastRowHash: string; lastErasureEventId: string | null }>;
   /** `verifyEventChain`, and also checks the chain against `previous`, the result of an earlier verification kept outside the database: its `lastRowHash` must still be the hash of event number `events`. A missing or malformed report is refused (`invalid_request`). Until you have a real report, call `verifyEventChain`. */
   verifyEventChainWith(previous: { events: number; lastRowHash: string }): Promise<{ events: number; unchainedBeforeUpgrade: number; lastRowHash: string; lastErasureEventId: string | null }>;
+  /** `verifyEventChain` (with `options.previous`: `verifyEventChainWith`), and checks the chain against signed checkpoints kept outside the database (and, with `includeStored`, the stored ones) under `audit_checkpoints.trusted_keys`. */
+  verifyEventChainWithCheckpoints(checkpoints: readonly Json[], options?: { includeStored?: boolean; previous?: { events: number; lastRowHash: string } }): Promise<{ events: number; unchainedBeforeUpgrade: number; lastRowHash: string; lastErasureEventId: string | null; checkpointsChecked: number }>;
+  /** Writes a signed checkpoint of the erasure event chain with `audit_checkpoints.signer`. */
+  writeErasureCheckpoint(): Promise<Json>;
+  /** The checkpoints stored in `data_subject_erasure_checkpoints`, oldest first. */
+  erasureCheckpoints(): Promise<Json[]>;
   /** After a restore of the subject keys: checks the chain, then replays erasures and legal holds since the backup (Unix milliseconds, not later than now), recording `replayed` events under `actor`. */
   replayErasureEvents(sinceEpochMs: number | bigint, actor: Actor): Promise<{ keysDeleted: number; holdChanges: number }>;
 }

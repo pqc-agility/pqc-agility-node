@@ -126,6 +126,24 @@ describe("with PostgreSQL", { skip }, () => {
         await using prov = await Provisioning.open(config("PQCA_NODE_PROV", { audit_checkpoints: signed }));
         await assert.rejects(prov.writeCheckpoint(), PqcaError);
       }
+      // The same signer serves the erasure event chain, under the erasure operator's role.
+      {
+        roleEnv("PQCA_NODE_ERA", "pqca_erase", "erase-test-only");
+        await using erasure = await Erasure.open(config("PQCA_NODE_ERA", { audit_checkpoints: signed }));
+        const report = await erasure.verifyEventChain();
+        const cp = await erasure.writeErasureCheckpoint();
+        assert.equal(cp.chain_name, "data_subject_erasure_events");
+        assert.equal(cp.event_count, String(report.events));
+        assert.ok((await erasure.erasureCheckpoints()).some((c) => JSON.stringify(c) === JSON.stringify(cp)));
+        const checked = await erasure.verifyEventChainWithCheckpoints([cp], { includeStored: true, previous: report });
+        assert.deepEqual(checked, { ...report, checkpointsChecked: 2 });
+        const past = { ...cp, event_count: String(report.events + 1) };
+        await assert.rejects(erasure.verifyEventChainWithCheckpoints([past]), PqcaError);
+        const refused = { name: "PqcaError", reason: "invalid_request" };
+        await assert.rejects(erasure.verifyEventChainWithCheckpoints(cp), refused);
+        await assert.rejects(erasure.verifyEventChainWithCheckpoints([cp], { previous: null }), refused);
+        await assert.rejects(erasure.verifyEventChainWithCheckpoints([cp], { include_stored: true }), refused);
+      }
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
