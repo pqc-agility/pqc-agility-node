@@ -333,4 +333,78 @@ describe("with PostgreSQL", { skip }, () => {
     await assert.rejects(engine.openWire(env, "b2b", receiver, { endpoint: "POST /v1/payments" }), (e) => e.reason === "replay_detected");
     await assert.rejects(engine.openWire(env, "b2b", receiver, { endpoint: "POST /v1/refunds" }), (e) => e.reason === "context_mismatch");
   });
+
+  // Erasure end to end: one label now; every label, with one kept by a retention rule until the
+  // daily job erases it; erased values no longer open, kept ones do; a reinstated label takes new values.
+  test("erasure of subject fields: now, deferred by retention, the daily job, reinstatement", async () => {
+    roleEnv("PQCA_NODE_WPOL", "pqca_pol", "pol-test-only");
+    roleEnv("PQCA_NODE_WPROV", "pqca_prov", "prov-test-only");
+    roleEnv("PQCA_NODE_WRT", "pqca_rt", "rt-test-only");
+    roleEnv("PQCA_NODE_ERA", "pqca_erase", "erase-test-only");
+    const [org, service] = [uuid7(), `node-e-${uuid7().slice(24)}`];
+    {
+      await using admin = await Provisioning.open(config("PQCA_NODE_WPOL"));
+      await admin.assignProfile("NIST_FIPS", "2026-01-01", actor(), { orgId: org });
+    }
+    {
+      await using prov = await Provisioning.open(config("PQCA_NODE_WPROV"));
+      for (const [label, column] of [["node-contact-c", "email"], ["node-kyc-c", "tax_id"]]) {
+        await prov.addKeyVersion(label, actor(), { orgId: org, subjectKek: true });
+        await prov.upsertFieldPolicy(actor(), {
+          service_name: service, table_name: "people", column_name: column, classification: "sensitive",
+          key_label: label, data_subject_scope: true,
+        });
+      }
+    }
+    const [subject, row] = [uuid7(), [uuid7()]];
+    await using engine = await Engine.open(config("PQCA_NODE_WRT", { service_name: service }));
+    await using erasure = await Erasure.open(config("PQCA_NODE_ERA"));
+    const opens = async (column, value, refused = "key_not_found") => {
+      try {
+        return (await engine.openSubjectField("people", column, row, value, subject)).toString();
+      } catch (e) {
+        assert.equal(e.reason, refused);
+        return null;
+      }
+    };
+
+    const email = await engine.protectSubjectField("people", "email", row, "a@example.com", subject, { orgId: org });
+    const taxId = await engine.protectSubjectField("people", "tax_id", row, "ABCDE1234F", subject, { orgId: org });
+    await erasure.setRetention(subject, "AML record keeping", actor(), { orgId: org, keyLabel: "node-kyc-c", until: "2031-12-31" });
+
+    const one = await erasure.requestErasure(subject, "node-contact-c", "NODE-DSR-1", "2026-12-31", actor(), { orgId: org });
+    assert.deepEqual([one.erased, one.deferred, one.completed], [["node-contact-c"], [], true]);
+    assert.equal(await opens("email", email), null);
+    assert.equal(await opens("tax_id", taxId), "ABCDE1234F");
+
+    const every = await erasure.requestErasureAllLabels(subject, "NODE-DSR-2", "2026-12-31", actor(), { orgId: org });
+    assert.deepEqual(every.erased, []);
+    assert.deepEqual(every.deferred.map((d) => [d.key_label, d.until, d.legal_hold]), [["node-kyc-c", "2031-12-31", false]]);
+    assert.equal(every.completed, false);
+
+    // The daily job (it serves every request in the database): nothing of this subject while the
+    // rule runs; the tax ID once it has ended.
+    const job = async (today) => {
+      const mine = [];
+      for (let i = 0; i < 50; i++) {
+        const batch = await erasure.processDue(today, actor());
+        if (batch.length === 0) return mine;
+        mine.push(...batch.filter((e) => e.data_subject_id === subject));
+      }
+      assert.fail("processDue kept erasing");
+    };
+    assert.deepEqual(await job("2031-12-30"), []);
+    assert.equal(await opens("tax_id", taxId), "ABCDE1234F");
+    assert.deepEqual((await job("2032-01-01")).map((e) => [e.request_id, e.org_id, e.key_label]),
+      [[every.request_id, org, "node-kyc-c"]]);
+    assert.equal(await opens("tax_id", taxId), null);
+
+    // Reinstated (say the person signs up again): new values, under a new key.
+    assert.equal(await erasure.reinstate(subject, "node-contact-c", actor(), { orgId: org }), 1);
+    const again = await engine.protectSubjectField("people", "email", row, "b@example.com", subject, { orgId: org });
+    assert.equal(await opens("email", again), "b@example.com");
+    // A value from before the erasure stays refused. The value does not name its subject key, so
+    // it is checked against the new key and fails as signature_invalid.
+    assert.equal(await opens("email", email, "signature_invalid"), null);
+  });
 });
