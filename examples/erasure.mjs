@@ -99,7 +99,7 @@ if (!taxNow.startsWith("refused")) throw new Error("an erased value opened");
 // trusted public keys come from configuration; this example generates a key file for itself.
 const key = await (async () => {
   await using provisioning = await Provisioning.open(withDatabase(config, "PQCA_PROV"));
-  return provisioning.generateCheckpointKey();
+  return await provisioning.generateCheckpointKey(); // await: the handle closes when this block ends
 })();
 const dir = await mkdtemp(join(tmpdir(), "pqca-example-"));
 try {
