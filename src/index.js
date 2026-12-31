@@ -897,7 +897,11 @@ export class Erasure extends Handle {
     await this.call("cancel_request", { request_id: requestId, reason, actor });
   }
 
-  /** Lifts the tombstone of an erased label, so new values may be written under it again. */
+  /**
+   * Lifts the tombstone of an erased label, so new values may be written under it again. Erasure is
+   * one-way: a person who comes back gets a new data subject id; keep this for undoing a mistaken
+   * erasure, after clearing the person's values from before it (see index.d.ts).
+   */
   async reinstate(dataSubjectId, keyLabel, actor, options) {
     const { orgId } = checkOptions("reinstate", options, ["orgId"]);
     const r = await this.call("reinstate", {

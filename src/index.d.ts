@@ -155,6 +155,13 @@ export class Erasure extends Handle {
   requestErasureAllLabels(dataSubjectId: string, requestRef: string, today: string, actor: Actor, options?: { orgId?: string }): Promise<Json>;
   processDue(today: string, actor: Actor, options?: { limit?: number }): Promise<Json[]>;
   cancelRequest(requestId: string, reason: string, actor: Actor): Promise<void>;
+  /**
+   * Lifts the tombstone of an erased label, so new values may be written under it again; resolves to
+   * the number of tombstones lifted. Erasure is one-way: give a person who comes back a new data
+   * subject id, so their old history stays apart. Keep this for undoing a mistaken erasure, after
+   * clearing the person's values from before it: those never open again (`key_not_found` before
+   * reinstatement, `signature_invalid` after it, as they are checked against the new key).
+   */
   reinstate(dataSubjectId: string, keyLabel: string, actor: Actor, options?: { orgId?: string }): Promise<number>;
   /** Verifies the erasure event hash chain; rejects if an event was changed outside the library or inserted between two others, or the chain head or an event is missing. Keep `lastRowHash` and `events` of the result outside the database, for `verifyEventChainWith`. Takes no arguments. */
   verifyEventChain(): Promise<{ events: number; unchainedBeforeUpgrade: number; lastRowHash: string; lastErasureEventId: string | null }>;
