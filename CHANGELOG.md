@@ -11,7 +11,7 @@ says what to check when you update. Changes in the Rust core itself are in its
 ### Added
 
 - Erasure dates in a named time zone: configuration `erasure.time_zone`, an IANA name such as
-  `Asia/Kolkata` or `America/New_York` (default UTC). `erasure.today()`, `erasure.timeZone()` and `erasure.processDueToday(actor, { limit })`: today's date there, and the
+  `Asia/Kolkata` or `America/New_York` (none by default: the UTC date, with one day of tolerance in the refusal). `erasure.today()`, `erasure.timeZone()` and `erasure.processDueToday(actor, { limit })`: today's date there, and the
   daily job without a date; a later day is then refused exactly. An unknown name, an abbreviation
   (`IST`), a fixed offset (`+05:30`) or other letter case is refused when the service starts
   (`invalid_config`). Times stay in UTC in the database.
