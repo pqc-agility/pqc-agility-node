@@ -152,13 +152,21 @@ export class Erasure extends Handle {
   releaseLegalHold(dataSubjectId: string, legalHoldId: string, actor: Actor, options?: { orgId?: string }): Promise<{ holdsReleased: number; keys: number }>;
   releaseAllLegalHolds(dataSubjectId: string, actor: Actor, options?: { orgId?: string }): Promise<{ holdsReleased: number; keys: number }>;
   /**
-   * `today` is today's date (UTC) from the clock: a day more than one day after the clock's date is
-   * refused (`invalid_request`), as it would erase data before its retention ends. `allowFutureDay`
-   * is only for tests that move time forward (also for requestErasureAllLabels and processDue).
+   * `today` is today's date (see today()): a later day is refused (`invalid_request`), as it would
+   * erase data before its retention ends; exactly with `erasure.time_zone`, and with one day of
+   * tolerance without it (today is then the UTC date). `allowFutureDay` is only for tests that move
+   * time forward (also for requestErasureAllLabels and processDue).
    */
   requestErasure(dataSubjectId: string, keyLabel: string, requestRef: string, today: string, actor: Actor, options?: { orgId?: string; allowFutureDay?: boolean }): Promise<Json>;
   requestErasureAllLabels(dataSubjectId: string, requestRef: string, today: string, actor: Actor, options?: { orgId?: string; allowFutureDay?: boolean }): Promise<Json>;
+  /** Erases what is due on a given day: for catching up a missed day; a daily job calls processDueToday. */
   processDue(today: string, actor: Actor, options?: { limit?: number; allowFutureDay?: boolean }): Promise<Json[]>;
+  /** The daily job: processDue for today's date in the configured erasure time zone (UTC without one). */
+  processDueToday(actor: Actor, options?: { limit?: number }): Promise<Json[]>;
+  /** Today's date (YYYY-MM-DD) in the configured erasure time zone (`erasure.time_zone`, an IANA name; UTC without one). */
+  today(): Promise<string>;
+  /** The configured erasure time zone (`erasure.time_zone`), or null. */
+  timeZone(): Promise<string | null>;
   cancelRequest(requestId: string, reason: string, actor: Actor): Promise<void>;
   /**
    * Lifts the tombstone of an erased label, so new values may be written under it again; resolves to

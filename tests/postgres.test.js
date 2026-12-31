@@ -402,6 +402,27 @@ describe("with PostgreSQL", { skip }, () => {
     await assert.rejects(erasure.requestErasureAllLabels(subject, "NODE-DSR-3", "2032-01-01", actor(), { orgId: org }), early);
     await assert.rejects(erasure.processDue("2032-01-01", actor(), { allowFutureDay: "yes" }), early);
     assert.equal(await opens("tax_id", taxId), "ABCDE1234F");
+
+    // Today in the erasure time zone (none configured: the UTC date), and the job without a date.
+    // A named zone (UTC+14 here) moves today and makes the refusal exact; an abbreviation is
+    // refused when the service starts.
+    const day = (offset) => new Date(Date.now() + 86400000 * offset).toISOString().slice(0, 10);
+    assert.ok([day(0), day(-1)].includes(await erasure.today()));
+    assert.equal(await erasure.timeZone(), null);
+    assert.ok(Array.isArray(await erasure.processDueToday(actor(), { limit: 1 })));
+    await assert.rejects(erasure.processDueToday(actor(), { allowFutureDay: true }), early);
+    {
+      await using zoned = await Erasure.open(config("PQCA_NODE_ERA", { erasure: { time_zone: "Pacific/Kiritimati" } }));
+      assert.equal(await zoned.timeZone(), "Pacific/Kiritimati");
+      const local = await zoned.today();
+      assert.ok([day(0), day(1), day(-1)].includes(local));
+      const tomorrow = new Date(Date.parse(`${local}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
+      await assert.rejects(zoned.processDue(tomorrow, actor()), early);
+    }
+    for (const zone of ["IST", "+05:30", "asia/kolkata"]) {
+      await assert.rejects(Erasure.open(config("PQCA_NODE_ERA", { erasure: { time_zone: zone } })),
+        (e) => e.reason === "invalid_config" && e.message.includes("erasure.time_zone"));
+    }
     assert.deepEqual(await job("2031-12-30"), []);
     assert.equal(await opens("tax_id", taxId), "ABCDE1234F");
     assert.deepEqual((await job("2032-01-01")).map((e) => [e.request_id, e.org_id, e.key_label]),

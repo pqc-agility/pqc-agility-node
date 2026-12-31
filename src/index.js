@@ -887,10 +887,35 @@ export class Erasure extends Handle {
     });
   }
 
-  /** The daily job: erases deferred labels that nothing keeps any more. */
+  /**
+   * Erases deferred labels that nothing keeps any more, for a given day (catching up a missed
+   * day; a daily job calls processDueToday).
+   */
   async processDue(today, actor, options) {
     const { limit = 100, allowFutureDay } = checkOptions("processDue", options, ["limit", "allowFutureDay"]);
     return (await this.call("process_due", { today, limit, actor, ...futureDay("processDue", allowFutureDay) })).erased;
+  }
+
+  /**
+   * The daily job: processDue for today's date in the configured erasure time zone
+   * (`erasure.time_zone`, UTC without one), so the job never passes a date.
+   */
+  async processDueToday(actor, options) {
+    const { limit = 100 } = checkOptions("processDueToday", options, ["limit"]);
+    return (await this.call("process_due", { limit, actor })).erased;
+  }
+
+  /**
+   * Today's date (`YYYY-MM-DD`) in the configured erasure time zone (`erasure.time_zone`, an IANA
+   * name such as `Asia/Kolkata`; UTC without one).
+   */
+  async today() {
+    return String((await this.call("today", {})).today);
+  }
+
+  /** The configured erasure time zone (`erasure.time_zone`), or null. */
+  async timeZone() {
+    return (await this.call("today", {})).time_zone ?? null;
   }
 
   /** Cancels a pending request. */
