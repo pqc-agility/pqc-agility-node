@@ -864,18 +864,18 @@ export class Erasure extends Handle {
    */
   async requestErasure(dataSubjectId, keyLabel, requestRef, today, actor, options) {
     requireText("requestErasure", "keyLabel", keyLabel);
-    const { orgId } = checkOptions("requestErasure", options, ["orgId"]);
-    return this.#requestErasure(dataSubjectId, keyLabel, requestRef, today, actor, orgId);
+    const { orgId, allowFutureDay } = checkOptions("requestErasure", options, ["orgId", "allowFutureDay"]);
+    return this.#requestErasure(dataSubjectId, keyLabel, requestRef, today, actor, orgId, allowFutureDay);
   }
 
   /** Requests erasure of every key of the subject (every label), as requestErasure does for one. */
   async requestErasureAllLabels(dataSubjectId, requestRef, today, actor, options) {
     noExtraArguments("requestErasureAllLabels", arguments.length, 5);
-    const { orgId } = checkOptions("requestErasureAllLabels", options, ["orgId"]);
-    return this.#requestErasure(dataSubjectId, undefined, requestRef, today, actor, orgId);
+    const { orgId, allowFutureDay } = checkOptions("requestErasureAllLabels", options, ["orgId", "allowFutureDay"]);
+    return this.#requestErasure(dataSubjectId, undefined, requestRef, today, actor, orgId, allowFutureDay);
   }
 
-  async #requestErasure(dataSubjectId, keyLabel, requestRef, today, actor, orgId) {
+  async #requestErasure(dataSubjectId, keyLabel, requestRef, today, actor, orgId, allowFutureDay) {
     return this.call("request_erasure", {
       org_id: opt(orgId),
       data_subject_id: dataSubjectId,
@@ -883,13 +883,14 @@ export class Erasure extends Handle {
       request_ref: requestRef,
       today,
       actor,
+      ...futureDay("requestErasure", allowFutureDay),
     });
   }
 
   /** The daily job: erases deferred labels that nothing keeps any more. */
   async processDue(today, actor, options) {
-    const { limit = 100 } = checkOptions("processDue", options, ["limit"]);
-    return (await this.call("process_due", { today, limit, actor })).erased;
+    const { limit = 100, allowFutureDay } = checkOptions("processDue", options, ["limit", "allowFutureDay"]);
+    return (await this.call("process_due", { today, limit, actor, ...futureDay("processDue", allowFutureDay) })).erased;
   }
 
   /** Cancels a pending request. */
@@ -962,7 +963,7 @@ export class Erasure extends Handle {
    */
   async verifyEventChainWithCheckpoints(checkpoints, options) {
     if (!Array.isArray(checkpoints)) {
-      throw new PqcaError("invalid_request", "verifyEventChainWithCheckpoints needs a list of checkpoints (it may be empty)");
+      throw new PqcaError("invalid_request", "verifyEventChainWithCheckpoints needs a list of checkpoints (empty only with includeStored; the chain alone is verifyEventChain)");
     }
     const { includeStored = false, previous } = checkOptions(
       "verifyEventChainWithCheckpoints", options, ["includeStored", "previous"],
@@ -1092,6 +1093,13 @@ function requireText(name, key, value) {
       `${name} needs ${key} as a non-empty string; the method for all of them has its own name`,
     );
   }
+}
+
+/** The request field for a future day, sent only when asked for (tests that move time forward). */
+function futureDay(method, allow) {
+  if (allow === undefined || allow === false) return {};
+  if (allow !== true) throw new PqcaError("invalid_request", `${method}: allowFutureDay is true or false`);
+  return { allow_future_day: true };
 }
 
 /** Checks the options object of a call (`undefined`: no options). A value passed in its place

@@ -86,7 +86,9 @@ console.log(`tax ID: ${await opens("tax_id", taxId)}`);
 // the labels it erased, so the application can clear their blind indexes. A shared database may
 // hold other pending requests, so this example processes only its own: the same request again,
 // dated the first day after the retention ends, returns the existing request and erases the rest.
-const done = await erasure.requestErasureAllLabels(customer, "DSR-2026-001", "2032-01-01", operator, { orgId: org });
+// A real job passes today's date from the clock: a later day is refused, as it would erase data
+// early. This example moves time forward to 2032, so it asks for that explicitly.
+const done = await erasure.requestErasureAllLabels(customer, "DSR-2026-001", "2032-01-01", operator, { orgId: org, allowFutureDay: true });
 console.log(`erased on 2032-01-01: ${JSON.stringify(done.erased)}`);
 const taxNow = await opens("tax_id", taxId);
 console.log(`tax ID: ${taxNow}`);

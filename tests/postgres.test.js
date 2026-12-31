@@ -140,7 +140,7 @@ describe("with PostgreSQL", { skip }, () => {
         const stored = await erasure.erasureCheckpoints();
         if (stored.every((c) => c.signer_key_id === key.signer_key_id)) {
           const checked = await erasure.verifyEventChainWithCheckpoints([cp], { includeStored: true, previous: report });
-          assert.deepEqual(checked, { ...report, checkpointsChecked: 1 + stored.length });
+          assert.deepEqual(checked, { ...report, checkpointsChecked: stored.length }); // the kept copy and its row are one
         } else {
           await assert.rejects(erasure.verifyEventChainWithCheckpoints([cp], { includeStored: true }), PqcaError);
         }
@@ -151,6 +151,8 @@ describe("with PostgreSQL", { skip }, () => {
         await assert.rejects(erasure.verifyEventChainWithCheckpoints(cp), refused);
         await assert.rejects(erasure.verifyEventChainWithCheckpoints([cp], { previous: null }), refused);
         await assert.rejects(erasure.verifyEventChainWithCheckpoints([cp], { include_stored: true }), refused);
+        // No checkpoint to check is refused, never passed as checked.
+        await assert.rejects(erasure.verifyEventChainWithCheckpoints([]), refused);
       }
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -387,19 +389,26 @@ describe("with PostgreSQL", { skip }, () => {
     const job = async (today) => {
       const mine = [];
       for (let i = 0; i < 50; i++) {
-        const batch = await erasure.processDue(today, actor());
+        const batch = await erasure.processDue(today, actor(), { allowFutureDay: true });
         if (batch.length === 0) return mine;
         mine.push(...batch.filter((e) => e.data_subject_id === subject));
       }
       assert.fail("processDue kept erasing");
     };
+    // A day after the clock's date is refused unless the caller moves time forward on purpose: it
+    // would erase the tax ID five years early.
+    const early = { name: "PqcaError", reason: "invalid_request" };
+    await assert.rejects(erasure.processDue("2032-01-01", actor()), early);
+    await assert.rejects(erasure.requestErasureAllLabels(subject, "NODE-DSR-3", "2032-01-01", actor(), { orgId: org }), early);
+    await assert.rejects(erasure.processDue("2032-01-01", actor(), { allowFutureDay: "yes" }), early);
+    assert.equal(await opens("tax_id", taxId), "ABCDE1234F");
     assert.deepEqual(await job("2031-12-30"), []);
     assert.equal(await opens("tax_id", taxId), "ABCDE1234F");
     assert.deepEqual((await job("2032-01-01")).map((e) => [e.request_id, e.org_id, e.key_label]),
       [[every.request_id, org, "node-kyc-c"]]);
     assert.equal(await opens("tax_id", taxId), null);
 
-    // Reinstated (say the person signs up again): new values, under a new key.
+    // Reinstated (undoing a mistaken erasure): new values, under a new key.
     assert.equal(await erasure.reinstate(subject, "node-contact-c", actor(), { orgId: org }), 1);
     const again = await engine.protectSubjectField("people", "email", row, "b@example.com", subject, { orgId: org });
     assert.equal(await opens("email", again), "b@example.com");
