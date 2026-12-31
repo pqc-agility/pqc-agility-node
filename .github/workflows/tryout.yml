@@ -1,0 +1,50 @@
+name: tryout
+
+# A newcomer's first program on Windows and macOS, installed from the published package as the
+# website's Install section says. By hand, once per release (not on every push: CI stays lean).
+# Run it from the release tag, so the example is the released one:
+#   gh workflow run tryout -R pqc-agility/pqc-agility-node --ref v0.1.0-beta.15 -f version=0.1.0-beta.15
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "The released version, such as 0.1.0-beta.15"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  tryout:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: The version
+        run: '[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "not a version: $VERSION"; exit 1; }'
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.24.0"
+      - name: npm install, then the first example (sign.mjs)
+        run: |
+          mkdir app && cd app
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund "@pqc-agility/pqc-agility@$VERSION"
+          cp ../examples/sign.mjs .
+          out=$(node sign.mjs | tr -d '\r')
+          printf '%s\n' "$out"
+          [ "$out" = "$(printf 'true\nfalse')" ] || { echo "sign.mjs printed something else"; exit 1; }
