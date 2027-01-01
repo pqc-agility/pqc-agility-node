@@ -118,11 +118,3 @@ export function commitmentNonce(ivLength, subject) {
   const input = canonical([utf8("PQCA-SUBJECT-KEY-COMMIT:v1"), uuid(subject.data_subject_id), uuid(subject.subject_key_id)]);
   return crypto.createHash("sha256").update(input).digest().subarray(0, ivLength);
 }
-
-/** HKDF-SHA-256 with an empty salt and a 32-byte output (RFC 5869), written out with HMAC:
- * node:crypto's hkdf refuses an `info` over 1024 bytes, and `KEM_DEK:v1` carries the KEM
- * ciphertext in its info (1088 to 1568 bytes). */
-export function hkdfSha256(ikm, info) {
-  const prk = crypto.createHmac("sha256", Buffer.alloc(32)).update(ikm).digest();
-  return crypto.createHmac("sha256", prk).update(info).update(Buffer.from([1])).digest();
-}

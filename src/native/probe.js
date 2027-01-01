@@ -31,9 +31,9 @@ const CHECKS = {
   },
   "ML-DSA-65": () => signature("ml-dsa-65", true),
   "ML-DSA-87": () => signature("ml-dsa-87", true),
-  "SLH-DSA-SHA2-128s": () => signature("slh-dsa-sha2-128s", true),
-  "SLH-DSA-SHA2-192s": () => signature("slh-dsa-sha2-192s", true),
-  "SLH-DSA-SHA2-256s": () => signature("slh-dsa-sha2-256s", true),
+  "SLH-DSA-SHA2-128s": () => present("slh-dsa-sha2-128s"),
+  "SLH-DSA-SHA2-192s": () => present("slh-dsa-sha2-192s"),
+  "SLH-DSA-SHA2-256s": () => present("slh-dsa-sha2-256s"),
   Ed25519: () => signature("ed25519", false),
   Ed448: () => signature("ed448", false),
   "ECDSA-P384": () => {
@@ -58,7 +58,14 @@ function signature(type, withContext) {
   return crypto.verify(null, MESSAGE, verify, sig) && !crypto.verify(null, Buffer.from("other"), verify, sig);
 }
 
-// SLH-DSA key generation is slow for the "s" parameter sets; the probe runs once per process.
+// SLH-DSA signing takes 0.5 to 1 s for the "s" parameter sets, so the probe only makes a key;
+// whether the results are right is checked by the reference vectors in CI, on each supported
+// Node.js version, not at startup.
+function present(type) {
+  return crypto.generateKeyPairSync(type).privateKey.asymmetricKeyType === type;
+}
+
+// The probe runs once per process.
 let cached = null;
 
 /** `{ served, missing, node, openssl }`: the algorithms this Node.js serves natively, and for each

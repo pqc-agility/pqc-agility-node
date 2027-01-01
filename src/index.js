@@ -24,6 +24,10 @@
 
 import { PqcaError } from "./errors.js";
 import { lib, take, cstr } from "./ffi.js";
+import { backendSettings, CoreProvider, RoutedProvider, NodeProvider } from "./native/backends.js";
+import { NativeCore } from "./native/core.js";
+import { CoreError } from "./native/errors.js";
+import { probe } from "./native/probe.js";
 
 /** The deepest nesting of objects and arrays the core reads (interface contracts, Section 4.6). */
 const MAX_DEPTH = 127;
@@ -80,6 +84,22 @@ function toJson(value) {
 
 export { PqcaError };
 
+
+/** The backend map of a Core configuration, and the configuration for the Rust core. The probe
+ * of node:crypto runs only when a setting can choose the native backend. */
+function nativeSettings(config) {
+  const crypto = config && typeof config === "object" ? config.crypto : undefined;
+  const pins = crypto && typeof crypto === "object" ? crypto.algorithm_backends : undefined;
+  const mayBeNative =
+    (process.env.PQCA_CRYPTO_BACKEND || crypto?.backend || "core") !== "core" ||
+    (pins && typeof pins === "object" && Object.values(pins).includes("native"));
+  try {
+    return backendSettings(config, mayBeNative ? probe().served : new Set());
+  } catch (e) {
+    if (e instanceof CoreError) throw new PqcaError(e.reason, e.message);
+    throw e;
+  }
+}
 
 /** The native library's version. */
 export function version() {
@@ -309,6 +329,12 @@ export class Engine extends Handle {
   static kind = "engine";
 
   static async open(config) {
+    if (nativeSettings(config).anyNative) {
+      throw new PqcaError(
+        "invalid_config",
+        "the native backend (crypto.backend, crypto.algorithm_backends) runs with Core (io native) in this preview; Engine runs its cryptography in the Rust core",
+      );
+    }
     const e = new Engine();
     e._init(await Engine._openAsync(config));
     return e;
@@ -1352,10 +1378,60 @@ async function openRange(run, keys, src, offset, length, dst, fileId) {
  * Create it with `new Core(config)`; its calls return directly. */
 export class Core extends Handle {
   static kind = "core";
+  #native = null;
+  #backends = null;
+  #closed = false;
 
   constructor(config) {
     super();
-    this._init(Core._openSync(config));
+    const s = nativeSettings(config);
+    this._init(Core._openSync(s.coreConfig));
+    this.#backends = s.map;
+    if (s.anyNative) {
+      // The native backend (preview): formats and rules in JavaScript; each algorithm's
+      // primitives in node:crypto or, through the provider form, in the Rust core.
+      const core = new CoreProvider((operation, request) => this.#coreCall(operation, request));
+      const native = new NodeProvider(probe().served);
+      this.#native = new NativeCore({ provider: new RoutedProvider(s.map, native, core) });
+    }
+  }
+
+  /** Which backend runs each algorithm: `core` (the Rust core), `native` (node:crypto), or
+   * `none` (the chosen backend cannot serve it), from `crypto.backend`, `crypto.provider_order`,
+   * `crypto.algorithm_backends` and PQCA_CRYPTO_BACKEND. */
+  backends() {
+    return Object.fromEntries(this.#backends);
+  }
+
+  #coreCall(operation, request) {
+    try {
+      return super.callSync(operation, request);
+    } catch (e) {
+      if (e instanceof PqcaError) throw new CoreError(e.reason, e.detail);
+      throw e;
+    }
+  }
+
+  callSync(operation, request) {
+    if (this.#native === null) return super.callSync(operation, request);
+    if (this.#closed) throw new PqcaError("closed", "the handle is closed");
+    const text = toJson(request);
+    try {
+      const out = this.#native.call(operation, text);
+      return out ? JSON.parse(out) : {};
+    } catch (e) {
+      if (e instanceof CoreError) throw new PqcaError(e.reason, e.message);
+      throw e;
+    }
+  }
+
+  async call(operation, request) {
+    return this.#native === null ? super.call(operation, request) : this.callSync(operation, request);
+  }
+
+  close() {
+    this.#closed = true;
+    super.close();
   }
 
   /** Imports one key set (`encryption`, `authentication`, optional `blindIndex` keys, Base64

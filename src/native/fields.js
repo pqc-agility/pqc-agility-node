@@ -8,25 +8,8 @@ import { CoreError, requestError, cryptoError } from "./errors.js";
 import { JsonObject, JsonNumber } from "./json.js";
 import { strField, optStr, b64Field, optB64 } from "./request.js";
 import { REGISTRY } from "./registry.js";
-import { KEY_SIZES, rawPublicKey } from "./der.js";
-import {
-  X25519_MLKEM768,
-  isComposed,
-  importHybrid,
-  importComposite,
-  hybridEncapsulate,
-  hybridDecapsulate,
-  compositeSign,
-  compositeVerify,
-} from "./composed.js";
-import {
-  dbFieldInput,
-  blindIndexInput,
-  logFieldInput,
-  kemDekInfo,
-  commitmentNonce,
-  hkdfSha256,
-} from "./formats.js";
+import { X25519_MLKEM768 } from "./composed.js";
+import { dbFieldInput, blindIndexInput, logFieldInput, kemDekInfo, commitmentNonce } from "./formats.js";
 
 const fail = (reason) => {
   throw cryptoError(reason);
@@ -158,24 +141,14 @@ export function valueToJson(v) {
 const SYMMETRIC = new Set(["AES-256-CTR", "AES-256-KW", "KMAC256", "HMAC-SHA256", "HMAC-SHA384", "HMAC-SHA512"]);
 
 /** A key imported from its stored bytes (key_import.rs): symmetric keys stay bytes; private
- * keys become KeyObjects (or the two parts of a hybrid or composite). With `publicKey`, a
- * single-algorithm private key must match it. */
+ * keys are imported by the provider serving the algorithm. With `publicKey`, a private key must
+ * match it. */
 export function importKey(p, algorithm, material, publicKey = null) {
-  if (isComposed(algorithm)) {
-    return algorithm === X25519_MLKEM768 ? importHybrid(p, material) : importComposite(p, algorithm, material);
-  }
   if (SYMMETRIC.has(algorithm)) {
     p.checkSecret(algorithm, material);
     return Buffer.from(material);
   }
-  p.require(algorithm);
-  if (!(algorithm in KEY_SIZES) && algorithm !== "ECDSA-P384") throw cryptoError("provider_unavailable");
-  const key = p.importPrivate(algorithm, material);
-  if (publicKey) {
-    const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
-    if (sha(rawPublicKey(algorithm, key)) !== sha(publicKey)) fail("fingerprint_mismatch");
-  }
-  return key;
+  return p.importPrivate(algorithm, material, publicKey);
 }
 
 export function encryptionKey(p, v) {
@@ -286,14 +259,9 @@ export function dataKeyForWrite(p, key) {
   if (key.mode.kind === "symmetric") return { kemCiphertext: null, dataKey: key.mode.key };
   const { algorithm, publicKey } = key.mode;
   requirePostQuantum(algorithm);
-  let e;
-  if (algorithm === X25519_MLKEM768) e = hybridEncapsulate(p, publicKey);
-  else {
-    p.require(algorithm);
-    e = p.kemEncapsulate(algorithm, publicKey);
-  }
+  const e = p.kemEncapsulate(algorithm, publicKey);
   const info = kemDekInfo(key.binding, algorithm, publicKey, e.ciphertext);
-  return { kemCiphertext: e.ciphertext, dataKey: hkdfSha256(e.sharedSecret, info) };
+  return { kemCiphertext: e.ciphertext, dataKey: p.hkdfSha256(e.sharedSecret, info) };
 }
 
 export function dataKeyForRead(p, key, kemCiphertext) {
@@ -306,8 +274,7 @@ export function dataKeyForRead(p, key, kemCiphertext) {
   if (!kemCiphertext) fail("value_malformed");
   const info = kemDekInfo(key.binding, algorithm, publicKey, kemCiphertext);
   try {
-    const z = algorithm === X25519_MLKEM768 ? hybridDecapsulate(p, privateKey, kemCiphertext) : p.kemDecapsulate(algorithm, privateKey, kemCiphertext);
-    return hkdfSha256(z, info);
+    return p.hkdfSha256(p.kemDecapsulate(algorithm, privateKey, kemCiphertext), info);
   } catch {
     return fail("decryption_failed");
   }
@@ -349,8 +316,6 @@ export function authenticate(p, key, input) {
   if (!key.secret) fail("algorithm_mismatch");
   if (isMac(key.algorithm)) return p.mac(key.algorithm, key.secret, input);
   requirePostQuantum(key.algorithm);
-  if (isComposed(key.algorithm)) return compositeSign(p, key.algorithm, key.secret, input, Buffer.alloc(0));
-  p.require(key.algorithm);
   return p.sign(key.algorithm, key.secret, input, Buffer.alloc(0));
 }
 
@@ -361,10 +326,7 @@ export function verify(p, key, input, tag) {
     return;
   }
   if (!key.publicKey) fail("algorithm_mismatch");
-  const valid = isComposed(key.algorithm)
-    ? compositeVerify(p, key.algorithm, key.publicKey, input, tag, Buffer.alloc(0))
-    : p.verify(key.algorithm, key.publicKey, input, tag, Buffer.alloc(0));
-  if (!valid) fail("signature_invalid");
+  if (!p.verify(key.algorithm, key.publicKey, input, tag, Buffer.alloc(0))) fail("signature_invalid");
 }
 
 function blindIndex(p, key, table, column, normalized) {

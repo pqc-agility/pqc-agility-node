@@ -15,16 +15,6 @@ import * as F from "./fields.js";
 import * as W from "./wire.js";
 import { FileTable } from "./files.js";
 import { NodeProvider } from "./provider.js";
-import {
-  X25519_MLKEM768,
-  isComposed,
-  importHybrid,
-  hybridEncapsulate,
-  hybridDecapsulate,
-  importComposite,
-  compositeSign,
-  compositeVerify,
-} from "./composed.js";
 
 /** The C ABI version whose operations and messages this handle follows (pinned core). */
 export const ABI = "2.0";
@@ -282,29 +272,25 @@ export class NativeCore {
         const a = alg();
         providerAllows(a, "kem");
         const pk = b64Field(req, "public_key_b64");
-        const { ciphertext, sharedSecret } = a === X25519_MLKEM768 ? hybridEncapsulate(p, pk) : p.kemEncapsulate(a, pk);
+        const { ciphertext, sharedSecret } = p.kemEncapsulate(a, pk);
         return respond({ ciphertext_b64: b64(ciphertext), shared_secret_b64: b64(sharedSecret) });
       }
       case "kem_decapsulate": {
         const a = alg();
         providerAllows(a, "kem");
         const raw = b64Field(req, "private_key_b64");
-        const hybrid = a === X25519_MLKEM768;
-        const key = hybrid ? importHybrid(p, raw) : p.importPrivate(a, raw);
+        const key = p.importPrivate(a, raw);
         const ct = b64Field(req, "ciphertext_b64");
-        const secret = hybrid ? hybridDecapsulate(p, key, ct) : p.kemDecapsulate(a, key, ct);
-        return respond({ shared_secret_b64: b64(secret) });
+        return respond({ shared_secret_b64: b64(p.kemDecapsulate(a, key, ct)) });
       }
       case "sign": {
         const a = alg();
         providerAllows(a, "signature");
         const raw = b64Field(req, "private_key_b64");
-        const composed = isComposed(a);
-        const key = composed ? importComposite(p, a, raw) : p.importPrivate(a, raw);
+        const key = p.importPrivate(a, raw);
         const msg = b64Field(req, "message_b64");
         const ctx = optB64(req, "context_b64") ?? Buffer.alloc(0);
-        const sig = composed ? compositeSign(p, a, key, msg, ctx) : p.sign(a, key, msg, ctx);
-        return respond({ signature_b64: b64(sig) });
+        return respond({ signature_b64: b64(p.sign(a, key, msg, ctx)) });
       }
       case "verify": {
         const a = alg();
@@ -313,8 +299,7 @@ export class NativeCore {
         const msg = b64Field(req, "message_b64");
         const sig = b64Field(req, "signature_b64");
         const ctx = optB64(req, "context_b64") ?? Buffer.alloc(0);
-        const valid = isComposed(a) ? compositeVerify(p, a, pk, msg, sig, ctx) : p.verify(a, pk, msg, sig, ctx);
-        return respond({ valid });
+        return respond({ valid: p.verify(a, pk, msg, sig, ctx) });
       }
       default:
         return undefined;

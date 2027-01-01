@@ -13,7 +13,18 @@
 
 import crypto from "node:crypto";
 import { privateKeyFromRaw, publicKeyFromRaw, p384PrivateKey, p384PublicKey, KEY_SIZES } from "./der.js";
-import { providerInvalid, providerUnavailable } from "./errors.js";
+import { providerInvalid, providerUnavailable, cryptoError } from "./errors.js";
+import {
+  X25519_MLKEM768,
+  isComposed,
+  importHybrid,
+  importComposite,
+  hybridEncapsulate,
+  hybridDecapsulate,
+  compositeSign,
+  compositeVerify,
+} from "./composed.js";
+import { rawPublicKey } from "./der.js";
 
 const HASHES = Object.freeze({ "SHA-256": "sha256", "SHA-384": "sha384", "SHA-512": "sha512" });
 const HMACS = Object.freeze({ "HMAC-SHA256": "sha256", "HMAC-SHA384": "sha384", "HMAC-SHA512": "sha512" });
@@ -22,6 +33,16 @@ const MIN_HMAC_KEY = 32;
 const KEMS = new Set(["ML-KEM-768", "ML-KEM-1024", "X25519"]);
 const PQ_SIGNATURES = new Set(["ML-DSA-65", "ML-DSA-87", "SLH-DSA-SHA2-128s", "SLH-DSA-SHA2-192s", "SLH-DSA-SHA2-256s"]);
 const CLASSICAL_SIGNATURES = new Set(["Ed25519", "Ed448", "ECDSA-P384"]);
+
+/** The core's length rules for symmetric keys (AES-256-CTR, AES-256-KW and KMAC256: 32 bytes;
+ * HMAC: at least 32). */
+export function checkSymmetricKey(algorithm, key) {
+  if (algorithm in HMACS) {
+    if (key.length < MIN_HMAC_KEY) throw providerInvalid();
+  } else if (key.length !== 32) {
+    throw providerInvalid();
+  }
+}
 
 /** Runs `f`, turning any failure into the core's `invalid_input`. */
 function orInvalid(f) {
@@ -71,11 +92,7 @@ export class NodeProvider {
   /** Checks a symmetric key's length, as the core does when it imports one. */
   checkSecret(algorithm, key) {
     this.require(algorithm);
-    if (algorithm in HMACS) {
-      if (key.length < MIN_HMAC_KEY) throw providerInvalid();
-    } else if (key.length !== 32) {
-      throw providerInvalid();
-    }
+    checkSymmetricKey(algorithm, key);
   }
 
   mac(algorithm, key, data) {
@@ -103,8 +120,21 @@ export class NodeProvider {
     return this.encrypt(algorithm, key, iv, data);
   }
 
-  /** A private key in its stored format, checked and ready to use. */
-  importPrivate(algorithm, raw) {
+  /** A private key in its stored format, checked and ready to use. Hybrids and composites are
+   * imported part by part. With `publicKey`, a single-algorithm key must match it
+   * (`fingerprint_mismatch`). */
+  importPrivate(algorithm, raw, publicKey = null) {
+    if (algorithm === X25519_MLKEM768) return importHybrid(this, raw);
+    if (isComposed(algorithm)) return importComposite(this, algorithm, raw);
+    const key = this.#importSingle(algorithm, raw);
+    if (publicKey) {
+      const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
+      if (sha(rawPublicKey(algorithm, key)) !== sha(publicKey)) throw cryptoError("fingerprint_mismatch");
+    }
+    return key;
+  }
+
+  #importSingle(algorithm, raw) {
     this.require(algorithm);
     if (!KEMS.has(algorithm) && !PQ_SIGNATURES.has(algorithm) && !CLASSICAL_SIGNATURES.has(algorithm)) {
       throw providerUnavailable();
@@ -114,6 +144,7 @@ export class NodeProvider {
 
   /** Encapsulates to a raw public key: `{ ciphertext, sharedSecret }`. */
   kemEncapsulate(algorithm, publicKey) {
+    if (algorithm === X25519_MLKEM768) return hybridEncapsulate(this, publicKey);
     this.require(algorithm);
     if (!KEMS.has(algorithm)) throw providerUnavailable();
     const peer = orInvalid(() => publicKeyFromRaw(algorithm, publicKey));
@@ -129,6 +160,7 @@ export class NodeProvider {
 
   /** Decapsulates with a private key from importPrivate. */
   kemDecapsulate(algorithm, privateKey, ciphertext) {
+    if (algorithm === X25519_MLKEM768) return hybridDecapsulate(this, privateKey, ciphertext);
     if (algorithm === "X25519") {
       return orInvalid(() =>
         crypto.diffieHellman({ privateKey, publicKey: publicKeyFromRaw("X25519", ciphertext) }),
@@ -140,6 +172,7 @@ export class NodeProvider {
 
   /** Signs with a private key from importPrivate. */
   sign(algorithm, privateKey, message, context) {
+    if (isComposed(algorithm)) return compositeSign(this, algorithm, privateKey, message, context);
     if (CLASSICAL_SIGNATURES.has(algorithm)) {
       if (context.length) throw providerInvalid();
       if (algorithm === "ECDSA-P384") return crypto.sign("sha384", message, privateKey);
@@ -151,6 +184,7 @@ export class NodeProvider {
 
   /** Verifies against a raw public key: false when the key or signature cannot be read. */
   verify(algorithm, publicKey, message, signature, context) {
+    if (isComposed(algorithm)) return compositeVerify(this, algorithm, publicKey, message, signature, context);
     this.require(algorithm);
     if (CLASSICAL_SIGNATURES.has(algorithm)) {
       if (context.length) return false;
@@ -164,6 +198,14 @@ export class NodeProvider {
       const key = publicKeyFromRaw(algorithm, publicKey);
       return crypto.verify(null, message, context.length ? { key, context } : key, signature);
     });
+  }
+
+  /** HKDF-SHA-256 with an empty salt and a 32-byte output (RFC 5869), written out with HMAC:
+   * node:crypto's hkdf refuses an `info` over 1024 bytes, and KEM_DEK:v1 carries the KEM
+   * ciphertext in its info (1088 to 1568 bytes). */
+  hkdfSha256(ikm, info) {
+    const prk = crypto.createHmac("sha256", Buffer.alloc(32)).update(ikm).digest();
+    return crypto.createHmac("sha256", prk).update(info).update(Buffer.from([1])).digest();
   }
 
   /** A new key in its stored format. Not served natively yet (Plan 20): the core generates keys. */
