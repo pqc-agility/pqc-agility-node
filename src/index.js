@@ -462,7 +462,7 @@ export class Engine extends Handle {
     await this.call("invalidate_keys", { key_label: opt(keyLabel), org_id: opt(orgId) });
   }
 
-  /** Failures since the engine opened: `since_ms`, `failures`, `by_reason` and `by_operation`.
+  /** Failures since the engine opened: `since_datetime_epoch` (microseconds), `failures`, `by_reason` and `by_operation`.
    * Read them on your own schedule and export them to your monitoring. */
   async securityCounts() {
     return this.call("security_counts", {});
@@ -897,8 +897,8 @@ export class Erasure extends Handle {
   }
 
   /**
-   * The daily job: processDue for today's date in the configured erasure time zone
-   * (`erasure.time_zone`, UTC without one), so the job never passes a date.
+   * The daily job: processDue for today's date in the library's time zone
+   * (`time_zone`, UTC without one), so the job never passes a date.
    */
   async processDueToday(actor, options) {
     const { limit = 100 } = checkOptions("processDueToday", options, ["limit"]);
@@ -906,14 +906,14 @@ export class Erasure extends Handle {
   }
 
   /**
-   * Today's date (`YYYY-MM-DD`) in the configured erasure time zone (`erasure.time_zone`, an IANA
+   * Today's date (`YYYY-MM-DD`) in the library's time zone (`time_zone`, an IANA
    * name such as `Asia/Kolkata`; UTC without one).
    */
   async today() {
     return String((await this.call("today", {})).today);
   }
 
-  /** The configured erasure time zone (`erasure.time_zone`), or null. */
+  /** The library's time zone (configuration `time_zone`), or null. */
   async timeZone() {
     return (await this.call("today", {})).time_zone ?? null;
   }
@@ -1036,15 +1036,15 @@ export class Erasure extends Handle {
   }
 
   /**
-   * After a restore of the subject keys from a backup taken at `sinceEpochMs` (milliseconds since
-   * the Unix epoch, not later than now; a number or a bigint): verifies the event chain first
+   * After a restore of the subject keys from a backup taken at `sinceDatetimeEpoch` (microseconds
+   * since the Unix epoch, not later than now; a number or a bigint): verifies the event chain first
    * (rejects if it fails), then deletes again every key erased since (a key created after its
    * erasure is kept) and every key with a tombstone, and sets legal holds again from the hold
    * records. Each data subject whose keys changed gets a `replayed` event recorded under `actor`.
    * Safe to repeat. Resolves to `{ keysDeleted, holdChanges }`.
    */
-  async replayErasureEvents(sinceEpochMs, actor) {
-    const r = await this.call("replay_erasure_events", { since_epoch_ms: String(sinceEpochMs), actor });
+  async replayErasureEvents(sinceDatetimeEpoch, actor) {
+    const r = await this.call("replay_erasure_events", { since_datetime_epoch: String(sinceDatetimeEpoch), actor });
     return { keysDeleted: Number(r.keys_deleted), holdChanges: Number(r.hold_changes) };
   }
 
@@ -1426,7 +1426,7 @@ export class Core extends Handle {
     return this.callSync("seal_wire", { keys_id: keysId, header, payload_b64: b64(payload) }).envelope;
   }
 
-  openWire(keysId, envelope, receiverOrgId, channel, nowEpochMs, windowMs, options) {
+  openWire(keysId, envelope, receiverOrgId, channel, nowDatetimeEpoch, windowSeconds, options) {
     const { messageIdSeen = false, lastSequence, endpoint } = checkOptions("openWire", options, [
       "messageIdSeen", "lastSequence", "endpoint",
     ]);
@@ -1435,8 +1435,8 @@ export class Core extends Handle {
       envelope,
       receiver_org_id: receiverOrgId,
       channel,
-      now_epoch_ms: String(nowEpochMs),
-      window_ms: String(windowMs),
+      now_datetime_epoch: String(nowDatetimeEpoch),
+      window_seconds: String(windowSeconds),
       message_id_seen: messageIdSeen,
       last_sequence: big(lastSequence),
       endpoint: opt(endpoint),

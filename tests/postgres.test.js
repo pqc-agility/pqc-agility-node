@@ -16,7 +16,7 @@ describe("with PostgreSQL", { skip }, () => {
   test("erasure event chain", async () => {
     roleEnv("PQCA_NODE_ERA", "pqca_erase", "erase-test-only");
     await using erasure = await Erasure.open(config("PQCA_NODE_ERA"));
-    const since = Date.now();
+    const since = Date.now() * 1000; // microseconds
     const subject = uuid7();
     await erasure.setRetention(subject, "node-chain", actor(), { until: "2030-01-01" });
     // Two holds on one subject: each has its own record; releasing one leaves the other.
@@ -62,8 +62,8 @@ describe("with PostgreSQL", { skip }, () => {
     // Replay checks the chain first; the counts cover the whole database.
     const replay = await erasure.replayErasureEvents(since, actor());
     assert.deepEqual(Object.keys(replay), ["keysDeleted", "holdChanges"]);
-    // A time in seconds, or in the future, is refused.
-    for (const bad of [Math.floor(since / 1000), since + 3_600_000]) {
+    // A time in milliseconds (as before 0.2.0), or in the future, is refused.
+    for (const bad of [Math.floor(since / 1000), since + 3_600_000_000]) {
       await assert.rejects(erasure.replayErasureEvents(bad, actor()), refused);
     }
     // A retention rule of one label needs the label; the subject-wide rule has its own method.
@@ -389,7 +389,7 @@ describe("with PostgreSQL", { skip }, () => {
     const job = async (today) => {
       const mine = [];
       for (let i = 0; i < 50; i++) {
-        const batch = await erasure.processDue(today, actor(), { simulateFutureDate: true });
+        const batch = await simulated.processDue(today, actor(), { simulateFutureDate: true });
         if (batch.length === 0) return mine;
         mine.push(...batch.filter((e) => e.data_subject_id === subject));
       }
@@ -401,9 +401,15 @@ describe("with PostgreSQL", { skip }, () => {
     await assert.rejects(erasure.processDue("2032-01-01", actor()), early);
     await assert.rejects(erasure.requestErasureAllLabels(subject, "NODE-DSR-3", "2032-01-01", actor(), { orgId: org }), early);
     await assert.rejects(erasure.processDue("2032-01-01", actor(), { simulateFutureDate: "yes" }), early);
+    // A simulated date needs erasure.allow_simulated_dates (tests only), and that must be a boolean.
+    await assert.rejects(erasure.processDue("2032-01-01", actor(), { simulateFutureDate: true }),
+      (e) => e.reason === "invalid_request" && e.message.includes("erasure.allow_simulated_dates"));
+    await assert.rejects(Erasure.open(config("PQCA_NODE_ERA", { erasure: { allow_simulated_dates: "true" } })),
+      (e) => e.reason === "invalid_config" && e.message.includes("erasure.allow_simulated_dates"));
+    await using simulated = await Erasure.open(config("PQCA_NODE_ERA", { erasure: { allow_simulated_dates: true } }));
     assert.equal(await opens("tax_id", taxId), "ABCDE1234F");
 
-    // Today in the erasure time zone (none configured: the UTC date), and the job without a date.
+    // Today in the library's time zone (none configured: the UTC date), and the job without a date.
     // A named zone (UTC+14 here) moves today and makes the refusal exact; an abbreviation is
     // refused when the service starts.
     const day = (offset) => new Date(Date.now() + 86400000 * offset).toISOString().slice(0, 10);
@@ -412,7 +418,7 @@ describe("with PostgreSQL", { skip }, () => {
     assert.ok(Array.isArray(await erasure.processDueToday(actor(), { limit: 1 })));
     await assert.rejects(erasure.processDueToday(actor(), { simulateFutureDate: true }), early);
     {
-      await using zoned = await Erasure.open(config("PQCA_NODE_ERA", { erasure: { time_zone: "Pacific/Kiritimati" } }));
+      await using zoned = await Erasure.open(config("PQCA_NODE_ERA", { time_zone: "Pacific/Kiritimati" }));
       assert.equal(await zoned.timeZone(), "Pacific/Kiritimati");
       const local = await zoned.today();
       assert.ok([day(0), day(1), day(-1)].includes(local));
@@ -420,9 +426,12 @@ describe("with PostgreSQL", { skip }, () => {
       await assert.rejects(zoned.processDue(tomorrow, actor()), early);
     }
     for (const zone of ["IST", "+05:30", "asia/kolkata"]) {
-      await assert.rejects(Erasure.open(config("PQCA_NODE_ERA", { erasure: { time_zone: zone } })),
-        (e) => e.reason === "invalid_config" && e.message.includes("erasure.time_zone"));
+      await assert.rejects(Erasure.open(config("PQCA_NODE_ERA", { time_zone: zone })),
+        (e) => e.reason === "invalid_config" && e.message.includes("time_zone: "));
     }
+    // The 0.1.0 place of the setting is refused, not ignored.
+    await assert.rejects(Erasure.open(config("PQCA_NODE_ERA", { erasure: { time_zone: "Asia/Kolkata" } })),
+      (e) => e.reason === "invalid_config");
     assert.deepEqual(await job("2031-12-30"), []);
     assert.equal(await opens("tax_id", taxId), "ABCDE1234F");
     assert.deepEqual((await job("2032-01-01")).map((e) => [e.request_id, e.org_id, e.key_label]),

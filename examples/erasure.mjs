@@ -46,7 +46,12 @@ const actor = (reference) => new Actor(newId(), newId(), reference);
 }
 
 await using engine = await Engine.open(config);
-await using erasure = await Erasure.open(withDatabase(config, "PQCA_ERASE"));
+// This example moves time forward to 2032, so its erasure service allows simulated dates. Never
+// set allow_simulated_dates where erasure runs on real data.
+await using erasure = await Erasure.open({
+  ...withDatabase(config, "PQCA_ERASE"),
+  erasure: { allow_simulated_dates: true },
+});
 
 // ---- The application protects the customer's values under the customer's own keys
 const customer = newId(); // the data subject
@@ -82,7 +87,7 @@ console.log(`newsletter email: ${emailNow}`);
 if (!emailNow.startsWith("refused")) throw new Error("an erased value opened");
 console.log(`tax ID: ${await opens("tax_id", taxId)}`);
 
-// In production, a daily job runs processDueToday(...) (today's date in erasure.time_zone) over
+// In production, a daily job runs processDueToday(...) (today's date in the library's time_zone) over
 // every pending request and reports the labels it erased, so the application can clear their blind
 // indexes. A shared database may hold other pending requests, so this example processes only its
 // own: the same request again, dated the first day after the retention ends, returns the existing

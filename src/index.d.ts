@@ -85,7 +85,8 @@ export class Engine extends Handle {
 
 /** Failures since the engine opened (securityCounts). */
 export interface SecurityCounts {
-  since_ms: number;
+  /** When counting started: microseconds since the Unix epoch. */
+  since_datetime_epoch: number;
   failures: number;
   by_reason: Record<string, number>;
   by_operation: Record<string, number>;
@@ -153,7 +154,7 @@ export class Erasure extends Handle {
   releaseAllLegalHolds(dataSubjectId: string, actor: Actor, options?: { orgId?: string }): Promise<{ holdsReleased: number; keys: number }>;
   /**
    * `today` is today's date (see today()): a later day is refused (`invalid_request`), as it would
-   * erase data before its retention ends; exactly with `erasure.time_zone`, and with one day of
+   * erase data before its retention ends; exactly with `time_zone`, and with one day of
    * tolerance without it (today is then the UTC date). `simulateFutureDate` is only for tests that move
    * time forward (also for requestErasureAllLabels and processDue).
    */
@@ -161,11 +162,11 @@ export class Erasure extends Handle {
   requestErasureAllLabels(dataSubjectId: string, requestRef: string, today: string, actor: Actor, options?: { orgId?: string; simulateFutureDate?: boolean }): Promise<Json>;
   /** Erases what is due on a given day: for catching up a missed day; a daily job calls processDueToday. */
   processDue(today: string, actor: Actor, options?: { limit?: number; simulateFutureDate?: boolean }): Promise<Json[]>;
-  /** The daily job: processDue for today's date in the configured erasure time zone (UTC without one). */
+  /** The daily job: processDue for today's date in the library's time zone (UTC without one). */
   processDueToday(actor: Actor, options?: { limit?: number }): Promise<Json[]>;
-  /** Today's date (YYYY-MM-DD) in the configured erasure time zone (`erasure.time_zone`, an IANA name; UTC without one). */
+  /** Today's date (YYYY-MM-DD) in the library's time zone (`time_zone`, an IANA name; UTC without one). */
   today(): Promise<string>;
-  /** The configured erasure time zone (`erasure.time_zone`), or null. */
+  /** The library's time zone (configuration `time_zone`), or null. */
   timeZone(): Promise<string | null>;
   cancelRequest(requestId: string, reason: string, actor: Actor): Promise<void>;
   /**
@@ -187,7 +188,7 @@ export class Erasure extends Handle {
   /** The checkpoints stored in `data_subject_erasure_checkpoints`, oldest first. */
   erasureCheckpoints(): Promise<Json[]>;
   /** After a restore of the subject keys: checks the chain, then replays erasures and legal holds since the backup (Unix milliseconds, not later than now), recording `replayed` events under `actor`. */
-  replayErasureEvents(sinceEpochMs: number | bigint, actor: Actor): Promise<{ keysDeleted: number; holdChanges: number }>;
+  replayErasureEvents(sinceDatetimeEpoch: number | bigint, actor: Actor): Promise<{ keysDeleted: number; holdChanges: number }>;
 }
 
 /** "whole_file" checks every chunk before writing any plaintext; "progressive" writes each
@@ -223,7 +224,7 @@ export class Core extends Handle {
   importWireKeys(signer: Json, recipient: Json): string;
   parseWire(envelope: string): Json;
   sealWire(keysId: string, header: Json, payload: Bytes): string;
-  openWire(keysId: string, envelope: string, receiverOrgId: string, channel: string, nowEpochMs: number, windowMs: number, options?: { messageIdSeen?: boolean; lastSequence?: number | bigint; endpoint?: string }): Json & { payload: Buffer };
+  openWire(keysId: string, envelope: string, receiverOrgId: string, channel: string, nowDatetimeEpoch: number | bigint, windowSeconds: number, options?: { messageIdSeen?: boolean; lastSequence?: number | bigint; endpoint?: string }): Json & { payload: Buffer };
   generateKey(algorithm: string): [Buffer, Buffer | null];
   kemEncapsulate(algorithm: string, publicKey: Uint8Array): [Buffer, Buffer];
   kemDecapsulate(algorithm: string, privateKey: Uint8Array, ciphertext: Uint8Array): Buffer;

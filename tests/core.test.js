@@ -66,18 +66,18 @@ test("wire envelopes and Mode C subject fields", () => {
   });
   const out = core.importWireKeys(signer(true), recipient(false));
   const inn = core.importWireKeys(signer(false), recipient(true));
-  const now = Date.now();
+  const now = Date.now() * 1000; // microseconds
   const header = {
     channel: "b2b", sender_org_id: sender, receiver_org_id: receiver, signer_key_label: "pay-sign",
     signer_key_version: 1, recipient_key_label: "pay-in", recipient_key_version: 1, message_id: uuid7(),
-    endpoint: "POST /v1/payments", timestamp_epoch_ms: now,
+    endpoint: "POST /v1/payments", sent_datetime_epoch: now,
   };
   const payload = Buffer.from(JSON.stringify({ amount: "10.00" }));
   const env = core.sealWire(out, header, payload);
   assert.equal(core.parseWire(env).signer_key_label, "pay-sign");
-  const opened = core.openWire(inn, env, receiver, "b2b", now, 300_000, { endpoint: "POST /v1/payments" });
+  const opened = core.openWire(inn, env, receiver, "b2b", now, 300, { endpoint: "POST /v1/payments" });
   assert.deepEqual(opened.payload, payload);
-  assert.throws(() => core.openWire(inn, env, receiver, "b2b", now, 300_000, { messageIdSeen: true }), (e) => e.reason === "replay_detected");
+  assert.throws(() => core.openWire(inn, env, receiver, "b2b", now, 300, { messageIdSeen: true }), (e) => e.reason === "replay_detected");
 
   const [enc, auth] = fieldKeys("records");
   const purpose = core.importFieldKeys(enc, auth);
