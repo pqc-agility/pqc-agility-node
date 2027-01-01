@@ -12,6 +12,7 @@ import { providerAllows, registryType } from "./registry.js";
 import { parseRequest, strField, optStr, b64Field, optB64, u32Field } from "./request.js";
 import { stringify, asCoreReceives } from "./json.js";
 import * as F from "./fields.js";
+import * as W from "./wire.js";
 import { NodeProvider } from "./provider.js";
 import {
   X25519_MLKEM768,
@@ -126,6 +127,33 @@ export class NativeCore {
           blindIndex: F.blindIndexKeys(p, req),
         };
         return respond({ keys_id: this.#hold(set) });
+      }
+      case "import_wire_keys": {
+        const set = {
+          kind: "wire",
+          signer: F.authenticationKey(p, F.object(req, "signer")),
+          recipient: F.encryptionKey(p, F.object(req, "recipient")),
+        };
+        return respond({ keys_id: this.#hold(set) });
+      }
+      case "parse_wire":
+        return respond({ header: W.headerJson(W.envelopeField(req).header) });
+      case "seal_wire": {
+        const keys = this.#wireKeys(req);
+        const payload = b64Field(req, "payload_b64");
+        const header = W.wireHeader(req);
+        if (header.sent_datetime_epoch < W.MIN_EPOCH_US) {
+          throw requestError("header.sent_datetime_epoch must be microseconds since the Unix epoch (at least 10^14)");
+        }
+        return respond({ envelope: W.envelopeJson(W.sealWire(p, keys, header, payload)) });
+      }
+      case "open_wire": {
+        const keys = this.#wireKeys(req);
+        const env = W.envelopeField(req);
+        const o = W.openWire(p, keys, env, W.openContext(req));
+        // The core appends payload_b64 after the sorted names.
+        const head = respond({ sender_org_id: o.sender_org_id, message_id: o.message_id, sequence: o.sequence === null ? null : o.sequence.toString() });
+        return `${head.slice(0, -1)},"payload_b64":"${b64(o.payload)}"}`;
       }
       case "release_keys":
         return respond({ released: this.keySets.delete(strField(req, "keys_id")) });

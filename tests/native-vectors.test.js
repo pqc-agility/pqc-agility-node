@@ -19,7 +19,7 @@ import { NodeProvider } from "../src/native/provider.js";
 const RUST = process.env.PQCA_RUST_DIR || join(dirname(fileURLToPath(import.meta.url)), "..", "rust");
 const VECTORS = JSON.parse(readFileSync(join(RUST, "spec", "conformance", "vectors", "core-operations-v1.json"), "utf8"));
 
-const COMPLETE = new Set(["field-mode-a", "field-mode-b", "log-fields", "subject-fields", "keys-and-requests"]);
+const COMPLETE = new Set(["field-mode-a", "field-mode-b", "log-fields", "subject-fields", "keys-and-requests", "wire-envelopes"]);
 
 // Steps not yet served natively, by case: the step numbers, and why.
 const PENDING = {
