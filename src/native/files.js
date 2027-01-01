@@ -318,6 +318,13 @@ export class FileTable {
     this.files = new Map();
   }
 
+  /** Whether a file in progress still uses this key set (a released set stays usable by the
+   * files started with it, as in the core). */
+  uses(set) {
+    for (const state of this.files.values()) if (state.keys === set) return true;
+    return false;
+  }
+
   #hold(src, state) {
     const id = src.newId();
     if (this.files.size >= MAX_FILES) throw requestError("too many files in progress; finish or close some");

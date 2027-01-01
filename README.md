@@ -75,6 +75,41 @@ calls, so this package sets 8 MiB for every call (reserved memory; only what a c
 used). Koffi accepts this setting only before its first call: import `@pqc-agility/pqc-agility` before any
 other package uses Koffi, or the import fails with a message saying so.
 
+## Native backend (preview)
+
+By default the Rust core does all the cryptography. A `Core` (io `native`) can instead run
+algorithms with Node.js's own `node:crypto` (OpenSSL), chosen per algorithm with the settings in
+the `crypto` section of the configuration:
+
+| Setting | Values | Default |
+|---|---|---|
+| `crypto.backend` | `core`, `native`, `auto` | `core` |
+| `crypto.provider_order` (for `auto`) | `["core", "native"]` in the order to try | `["core", "native"]` |
+| `crypto.algorithm_backends` | an algorithm → `core` or `native` | none |
+
+The environment variable `PQCA_CRYPTO_BACKEND` overrides `crypto.backend`. To go back to the
+core, set `crypto.backend` to `core` (or remove it); nothing else changes, and values written by
+either backend are read by the other.
+
+- The formats, rules and checks are the same: the native backend passes the same test vectors
+  as the core, byte for byte, and values cross-check both ways.
+- Only the cryptographic primitives of data operations move. Provisioning, chains, erasure,
+  checkpoints, the key change check and identifiers stay in the core, and `Engine` runs all of its
+  cryptography in the core (it refuses native settings).
+- At startup a probe checks each algorithm in `node:crypto` once (about 0.3 s, only when a
+  setting can choose native); `core.backends()` returns the map. Node.js 24 or later with OpenSSL 3.5 or later provides ML-KEM, ML-DSA and SLH-DSA.
+- `node:crypto` has no KMAC: KMAC256 runs in the core under `auto`, and is refused under
+  `native`. XCHACHA20, X-Wing, HQC, RSA-4096 and AES-256-KW are not served natively yet.
+- Fail closed: a pin to `native` that this Node.js cannot serve, an unknown algorithm, or native
+  with `require_validated_module` refuses to start and names what is missing.
+- Key memory: releasing a key set zeroes the key bytes held in JavaScript, but private keys held
+  by `node:crypto` live in OpenSSL until the garbage collector frees them, and copies made by
+  the JavaScript engine cannot be reached. With the core, keys stay in the core's memory and are
+  zeroed on release.
+- Speed: `node scripts/bench-native.mjs` compares the two on your machine. In our runs the core
+  was faster for most operations (native between 0.25 and 0.97 of the core's rate); the
+  X25519MLKEM768 hybrid was about even.
+
 ## Examples
 
 Complete programs in [`examples/`](examples/), run in CI against PostgreSQL 19 over TLS:

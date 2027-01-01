@@ -103,3 +103,24 @@ test("Engine says the native backend runs with Core in this preview", async () =
     (e) => e instanceof PqcaError && e.reason === "invalid_config" && e.message.includes("runs with Core (io native)"),
   );
 });
+
+test("keys released while a file is sealing still finish it correctly, as in the core", () => {
+  const native = new Core(withCrypto({ backend: "native" }));
+  const { encryption, authentication } = keySet("HMAC-SHA256");
+  const id = native.importFieldKeys(encryption, authentication);
+  const fileId = crypto.randomUUID();
+  const start = native.callSync("seal_file_start", { keys_id: id, file_id: fileId, chunk_size: 64 });
+  assert.equal(native.releaseKeys(id), true);
+  const bytes = crypto.randomBytes(40);
+  const chunk = native.callSync("seal_file_chunk", { file_state_id: start.file_state_id, plaintext_b64: b64(bytes), is_final: true }).ciphertext_b64;
+  const suffix = Buffer.from(native.callSync("seal_file_finish", { file_state_id: start.file_state_id }).suffix_b64, "base64");
+  const footer = b64(suffix.subarray(0, suffix.length - 8));
+  const rid = reference.importFieldKeys(encryption, authentication);
+  const opened = reference.callSync("open_file_start", { keys_id: rid, prefix_b64: start.prefix_b64, footer_b64: footer, file_id: fileId });
+  const back = reference.callSync("open_file_chunk", { file_state_id: opened.file_state_id, index: 0, ciphertext_b64: chunk }).plaintext_b64;
+  assert.equal(back, b64(bytes));
+  // Without a file in progress, a released set is gone.
+  const again = native.importFieldKeys(encryption, authentication);
+  native.releaseKeys(again);
+  assert.throws(() => native.protectField(again, "t", "c", PK, "x"), (e) => e.reason === "key_not_found");
+});

@@ -40,6 +40,18 @@ const MAX_VERIFIED = 1024;
 
 const b64 = (bytes) => Buffer.from(bytes).toString("base64");
 
+/** Zeroes the key bytes a released key set holds (symmetric keys, and the raw private keys the
+ * core's provider form takes). Keys inside node:crypto KeyObjects live in OpenSSL and are freed
+ * when collected; JavaScript cannot zero them. */
+function wipe(value, depth = 0) {
+  if (depth > 6 || value === null || typeof value !== "object") return;
+  if (Buffer.isBuffer(value)) {
+    value.fill(0);
+    return;
+  }
+  for (const v of Array.isArray(value) ? value : Object.values(value)) wipe(v, depth + 1);
+}
+
 export class NativeCore {
   /** `options.provider` replaces the node:crypto provider (the conformance tests replay the
    * core's recorded randomness through it). */
@@ -155,8 +167,13 @@ export class NativeCore {
         const head = respond({ sender_org_id: o.sender_org_id, message_id: o.message_id, sequence: o.sequence === null ? null : o.sequence.toString() });
         return `${head.slice(0, -1)},"payload_b64":"${b64(o.payload)}"}`;
       }
-      case "release_keys":
-        return respond({ released: this.keySets.delete(strField(req, "keys_id")) });
+      case "release_keys": {
+        const id = strField(req, "keys_id");
+        const set = this.keySets.get(id);
+        // A file in progress keeps using the set; its keys are left to the collector then.
+        if (set && !this.files.uses(set)) wipe(set);
+        return respond({ released: this.keySets.delete(id) });
+      }
       case "protect_field": {
         const keys = this.#fieldKeys(req);
         const ctx = F.fieldContext(req);
