@@ -36,10 +36,12 @@ export function optStr(req, key) {
 
 // Standard Base64 with padding, canonical (the Rust base64 crate's STANDARD engine refuses
 // missing padding and non-zero trailing bits; Buffer.from(s, "base64") would accept both).
-const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+// A flat pattern: a grouped one makes V8's regular expressions recurse per group and overflow the
+// stack on a value of a few megabytes. The round trip below makes the check exact.
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 
 export function decodeBase64(s) {
-  if (!BASE64.test(s)) return null;
+  if (s.length % 4 !== 0 || !BASE64.test(s)) return null;
   const bytes = Buffer.from(s, "base64");
   return bytes.toString("base64") === s ? bytes : null;
 }

@@ -19,7 +19,7 @@ import { NodeProvider } from "../src/native/provider.js";
 const RUST = process.env.PQCA_RUST_DIR || join(dirname(fileURLToPath(import.meta.url)), "..", "rust");
 const VECTORS = JSON.parse(readFileSync(join(RUST, "spec", "conformance", "vectors", "core-operations-v1.json"), "utf8"));
 
-const COMPLETE = new Set([]);
+const COMPLETE = new Set(["field-mode-a", "field-mode-b", "log-fields", "subject-fields", "keys-and-requests"]);
 
 // Steps not yet served natively, by case: the step numbers, and why.
 const PENDING = {
@@ -120,7 +120,7 @@ function matches(expected, actual, vars) {
 /** Runs a case; returns the step numbers that did not give the core's answer, with what came. */
 function runCase(c, strict) {
   const provider = new TapedProvider(c.tape, strict);
-  const core = new NativeCore({ provider });
+  const core = new NativeCore({ provider, counterIds: true });
   const vars = new Map();
   const failed = new Map();
   c.steps.forEach((step, i) => {
@@ -147,6 +147,8 @@ for (const c of VECTORS.cases) {
     const { failed, used } = runCase(c, strict);
     const pending = new Set(Object.values(PENDING[c.id] ?? {}).flat());
     t.diagnostic(`${c.steps.length - failed.size} of ${c.steps.length} steps give the core's answer`);
+    // PQCA_VECTORS_VERBOSE=1 lists each step that does not give the core's answer.
+    if (process.env.PQCA_VECTORS_VERBOSE) for (const [i, m] of failed) t.diagnostic(`step ${i}: ${m}`);
     if (strict) {
       assert.deepEqual([...failed.entries()], []);
       assert.ok(used, "tape not used up");

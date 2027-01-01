@@ -9,7 +9,9 @@
 import { CORE_OPERATIONS, CORE_FIELDS } from "./operations.js";
 import { CoreError, requestError, providerUnavailable } from "./errors.js";
 import { providerAllows, registryType } from "./registry.js";
-import { parseRequest, strField, b64Field, optB64, u32Field } from "./request.js";
+import { parseRequest, strField, optStr, b64Field, optB64, u32Field } from "./request.js";
+import { stringify, asCoreReceives } from "./json.js";
+import * as F from "./fields.js";
 import { NodeProvider } from "./provider.js";
 import {
   X25519_MLKEM768,
@@ -34,11 +36,12 @@ function unknownOperation(name) {
   return requestError(shown ? `unknown operation ${name}` : "unknown operation (name not shown)");
 }
 
-// JSON text with names in byte order, as serde_json writes them.
-function respond(fields) {
-  const names = Object.keys(fields).sort((a, b) => (Buffer.from(a) < Buffer.from(b) ? -1 : 1));
-  return `{${names.map((n) => `${JSON.stringify(n)}:${JSON.stringify(fields[n])}`).join(",")}}`;
-}
+// JSON text with names in byte order at every level, as serde_json writes it.
+const respond = (fields) => stringify(fields);
+
+/** Key sets held at once (core_form.rs, MAX_KEY_SETS), and verified Mode C values (MAX_VERIFIED). */
+const MAX_KEY_SETS = 4096;
+const MAX_VERIFIED = 1024;
 
 const b64 = (bytes) => Buffer.from(bytes).toString("base64");
 
@@ -47,13 +50,57 @@ export class NativeCore {
    * core's recorded randomness through it). */
   constructor(options = {}) {
     this.provider = options.provider ?? new NodeProvider();
+    // Handle ids from a counter, as the core's reference vectors were recorded; UUIDv7 otherwise.
+    this.counterIds = options.counterIds ? 1n : null;
+    this.acceptV1SubjectValues = options.acceptV1SubjectValues ?? true;
+    this.keySets = new Map();
+    this.verified = new Map(); // insertion order is the core's eviction order
+  }
+
+  #newId() {
+    if (this.counterIds !== null) {
+      const n = this.counterIds++;
+      return `00000000-0000-7000-8000-${n.toString(16).padStart(12, "0")}`;
+    }
+    const b = Buffer.alloc(16);
+    b.writeUIntBE(Date.now(), 0, 6);
+    this.provider.randomBytes(10).copy(b, 6);
+    b[6] = 0x70 | (b[6] & 0x0f);
+    b[8] = 0x80 | (b[8] & 0x3f);
+    const h = b.toString("hex");
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+  }
+
+  #hold(set) {
+    const id = this.#newId();
+    if (this.keySets.size >= MAX_KEY_SETS) throw requestError("too many key sets held; release unused ones");
+    this.keySets.set(id, set);
+    return id;
+  }
+
+  #keySet(req) {
+    const set = this.keySets.get(strField(req, "keys_id"));
+    if (!set) throw new CoreError("key_not_found", "unknown keys_id (released or never imported)");
+    return set;
+  }
+
+  #fieldKeys(req) {
+    const set = this.#keySet(req);
+    if (set.kind !== "field") throw requestError("keys_id names wire keys, not field keys");
+    return set;
+  }
+
+  #wireKeys(req) {
+    const set = this.#keySet(req);
+    if (set.kind !== "wire") throw requestError("keys_id names field keys, not wire keys");
+    return set;
   }
 
   /** Runs one operation: returns the response's JSON text or throws a CoreError. */
   call(operation, requestJson) {
     if (operation === "operations") return respond({ abi: ABI, operations: [...CORE_OPERATIONS] });
     if (!CORE_OPERATIONS.includes(operation)) throw unknownOperation(operation);
-    const req = parseRequest(requestJson);
+    const req = parseRequest(asCoreReceives(requestJson));
     const allowed = CORE_FIELDS[operation];
     if (req instanceof Map) {
       // The smallest unknown name by bytes (JsonObject keeps names in byte order).
@@ -61,9 +108,88 @@ export class NativeCore {
         if (!allowed.includes(name)) throw requestError(`request: unknown key ${name}`);
       }
     }
-    const out = this.#provider(operation, req);
+    const out = this.#fields(operation, req) ?? this.#provider(operation, req);
     if (out === undefined) throw providerUnavailable();
     return out;
+  }
+
+  /** Key sets and field operations (core_form.rs, dispatch). */
+  #fields(operation, req) {
+    const p = this.provider;
+    const plaintext = (bytes) => respond({ plaintext_b64: b64(bytes) });
+    switch (operation) {
+      case "import_field_keys": {
+        const set = {
+          kind: "field",
+          encryption: F.encryptionKey(p, F.object(req, "encryption")),
+          authentication: F.authenticationKey(p, F.object(req, "authentication")),
+          blindIndex: F.blindIndexKeys(p, req),
+        };
+        return respond({ keys_id: this.#hold(set) });
+      }
+      case "release_keys":
+        return respond({ released: this.keySets.delete(strField(req, "keys_id")) });
+      case "protect_field": {
+        const keys = this.#fieldKeys(req);
+        const ctx = F.fieldContext(req);
+        const pt = b64Field(req, "plaintext_b64");
+        const normalized = optStr(req, "normalized_for_index");
+        return respond(F.valueToJson(F.protectField(p, keys, ctx, pt, normalized)));
+      }
+      case "open_field": {
+        const keys = this.#fieldKeys(req);
+        const ctx = F.fieldContext(req);
+        return plaintext(F.openField(p, keys, ctx, F.valueFromJson(req)));
+      }
+      case "blind_indexes": {
+        const keys = this.#fieldKeys(req);
+        const args = [strField(req, "table"), strField(req, "column"), strField(req, "normalized")];
+        return respond({ blind_indexes_b64: F.blindIndexes(p, keys.blindIndex, ...args).map(b64) });
+      }
+      case "protect_log_field": {
+        const keys = this.#fieldKeys(req);
+        const pt = b64Field(req, "plaintext_b64");
+        return respond(F.valueToJson(F.protectLogField(p, keys, F.logContext(req), pt)));
+      }
+      case "open_log_field": {
+        const keys = this.#fieldKeys(req);
+        const value = F.valueFromJson(req);
+        return plaintext(F.openLogField(p, keys, F.logContext(req), value));
+      }
+      case "protect_subject_field": {
+        const keys = this.#fieldKeys(req);
+        const subjectKey = F.importKey(p, keys.encryption.cipher, b64Field(req, "subject_key_b64"));
+        const subject = F.subjectRef(req);
+        const pt = b64Field(req, "plaintext_b64");
+        const ctx = F.fieldContext(req);
+        const normalized = optStr(req, "normalized_for_index");
+        return respond(F.valueToJson(F.protectSubjectField(p, keys, subjectKey, subject, ctx, pt, normalized)));
+      }
+      case "verify_subject_field": {
+        const keys = this.#fieldKeys(req);
+        const subject = F.subjectRef(req);
+        const ctx = F.fieldContext(req);
+        const verified = F.verifySubjectField(p, keys, subject, ctx, F.valueFromJson(req));
+        const committed = verified.commitment !== null;
+        if (!committed && !this.acceptV1SubjectValues) {
+          throw new CoreError("subject_value_uncommitted", "value without a subject key commitment (subject_values.accept_v1 is false)");
+        }
+        const id = this.#newId();
+        while (this.verified.size >= MAX_VERIFIED) this.verified.delete(this.verified.keys().next().value);
+        this.verified.set(id, { keys, verified });
+        return respond({ verified_id: id, committed });
+      }
+      case "decrypt_subject_field": {
+        const id = strField(req, "verified_id");
+        const entry = this.verified.get(id);
+        this.verified.delete(id);
+        if (!entry) throw new CoreError("not_verified", "unknown verified_id (used, dropped, or never verified)");
+        const subjectKey = F.importKey(p, entry.keys.encryption.cipher, b64Field(req, "subject_key_b64"));
+        return plaintext(F.decryptVerifiedSubjectField(p, entry.keys, entry.verified, subjectKey));
+      }
+      default:
+        return undefined;
+    }
   }
 
   /** The provider form (core_form.rs, provider_op). */
