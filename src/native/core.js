@@ -13,6 +13,7 @@ import { parseRequest, strField, optStr, b64Field, optB64, u32Field } from "./re
 import { stringify, asCoreReceives } from "./json.js";
 import * as F from "./fields.js";
 import * as W from "./wire.js";
+import { FileTable } from "./files.js";
 import { NodeProvider } from "./provider.js";
 import {
   X25519_MLKEM768,
@@ -40,6 +41,9 @@ function unknownOperation(name) {
 // JSON text with names in byte order at every level, as serde_json writes it.
 const respond = (fields) => stringify(fields);
 
+/** Returned by a dispatcher for an operation it does not serve. */
+const OTHER = Symbol("another operation");
+
 /** Key sets held at once (core_form.rs, MAX_KEY_SETS), and verified Mode C values (MAX_VERIFIED). */
 const MAX_KEY_SETS = 4096;
 const MAX_VERIFIED = 1024;
@@ -56,6 +60,8 @@ export class NativeCore {
     this.acceptV1SubjectValues = options.acceptV1SubjectValues ?? true;
     this.keySets = new Map();
     this.verified = new Map(); // insertion order is the core's eviction order
+    this.files = new FileTable();
+    this.fileKeys = { newId: () => this.#newId(), fieldKeys: (req) => this.#fieldKeys(req) };
   }
 
   #newId() {
@@ -109,7 +115,11 @@ export class NativeCore {
         if (!allowed.includes(name)) throw requestError(`request: unknown key ${name}`);
       }
     }
-    const out = this.#fields(operation, req) ?? this.#provider(operation, req);
+    let out = this.#fields(operation, req);
+    if (out === OTHER) {
+      const file = this.files.call(this.fileKeys, this.provider, operation, req);
+      out = file !== undefined ? respond(file) : this.#provider(operation, req);
+    }
     if (out === undefined) throw providerUnavailable();
     return out;
   }
@@ -216,7 +226,7 @@ export class NativeCore {
         return plaintext(F.decryptVerifiedSubjectField(p, entry.keys, entry.verified, subjectKey));
       }
       default:
-        return undefined;
+        return OTHER;
     }
   }
 

@@ -282,7 +282,7 @@ function checkRead(keys, stored) {
   if (!canRead(keys.encryption.status) || !canRead(keys.authentication.status)) fail("key_status_not_usable");
 }
 
-function dataKeyForWrite(p, key) {
+export function dataKeyForWrite(p, key) {
   if (key.mode.kind === "symmetric") return { kemCiphertext: null, dataKey: key.mode.key };
   const { algorithm, publicKey } = key.mode;
   requirePostQuantum(algorithm);
@@ -296,7 +296,7 @@ function dataKeyForWrite(p, key) {
   return { kemCiphertext: e.ciphertext, dataKey: hkdfSha256(e.sharedSecret, info) };
 }
 
-function dataKeyForRead(p, key, kemCiphertext) {
+export function dataKeyForRead(p, key, kemCiphertext) {
   if (key.mode.kind === "symmetric") {
     if (kemCiphertext) fail("value_malformed");
     return key.mode.key;
