@@ -21,6 +21,11 @@ fresh-start notes. Run one version of the library against one database.
   now in microseconds, the window in seconds (was `nowEpochMs` and `windowMs`). A message header
   carries `sent_datetime_epoch` in microseconds (was `timestamp_epoch_ms`).
 - `engine.securityCounts()` returns `since_datetime_epoch` in microseconds (was `since_ms`).
+- Times in microseconds are JavaScript numbers: exact up to 2^53 microseconds (past the year
+  2255), so no `bigint` is needed. Inputs also accept a `bigint`.
+- The production profile refuses `erasure: { allow_simulated_dates: true }`.
+- The rotation example writes `created_datetime_epoch` in microseconds (it wrote milliseconds,
+  which the 0.2.0 schema refuses).
 - The time zone is one setting for the library: top-level `time_zone` (was `erasure.time_zone`,
   which is now refused). `erasure.timeZone()` and `erasure.today()` read it.
 - `simulateFutureDate: true` is refused unless the erasure configuration sets
