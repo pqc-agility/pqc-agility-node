@@ -25,8 +25,6 @@ const COMPLETE = new Set([]);
 const PENDING = {
   primitives: {
     "KMAC256 (node:crypto has none; the core serves it)": [18, 19, 20],
-    "X25519MLKEM768 hybrid, composed from its parts": [27, 28],
-    "composite signatures, composed from their parts": [35, 36, 37, 38, 39, 40, 41, 42, 43],
   },
 };
 

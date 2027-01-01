@@ -11,20 +11,22 @@ import { CoreError, requestError, providerUnavailable } from "./errors.js";
 import { providerAllows, registryType } from "./registry.js";
 import { parseRequest, strField, b64Field, optB64, u32Field } from "./request.js";
 import { NodeProvider } from "./provider.js";
+import {
+  X25519_MLKEM768,
+  isComposed,
+  importHybrid,
+  hybridEncapsulate,
+  hybridDecapsulate,
+  importComposite,
+  compositeSign,
+  compositeVerify,
+} from "./composed.js";
 
 /** The C ABI version whose operations and messages this handle follows (pinned core). */
 export const ABI = "2.0";
 
 /** Largest `random_bytes` request. */
 const MAX_RANDOM = 1024 * 1024;
-
-// Post-quantum hybrids and composites: two providers each; not yet composed natively.
-const COMPOSED = new Set([
-  "X25519MLKEM768",
-  "MLDSA65-Ed25519-SHA512",
-  "MLDSA87-ECDSA-P384-SHA512",
-  "MLDSA87-Ed448-SHAKE256",
-]);
 
 /** An unknown operation: the name is echoed only when it looks like one (core lib.rs). */
 function unknownOperation(name) {
@@ -68,9 +70,6 @@ export class NativeCore {
   #provider(operation, req) {
     const p = this.provider;
     const alg = () => strField(req, "algorithm");
-    const single = (a) => {
-      if (COMPOSED.has(a)) throw providerUnavailable();
-    };
     switch (operation) {
       case "random_bytes": {
         const n = u32Field(req, "length");
@@ -84,7 +83,6 @@ export class NativeCore {
         if (!["cipher", "kem", "signature", "mac"].includes(type)) {
           throw requestError("generate_key needs a key algorithm");
         }
-        single(a);
         const { secret, publicKey } = p.generateKey(a);
         return respond({ secret_b64: b64(secret), public_key_b64: publicKey ? b64(publicKey) : null });
       }
@@ -120,28 +118,29 @@ export class NativeCore {
         const a = alg();
         providerAllows(a, "kem");
         const pk = b64Field(req, "public_key_b64");
-        single(a);
-        const { ciphertext, sharedSecret } = p.kemEncapsulate(a, pk);
+        const { ciphertext, sharedSecret } = a === X25519_MLKEM768 ? hybridEncapsulate(p, pk) : p.kemEncapsulate(a, pk);
         return respond({ ciphertext_b64: b64(ciphertext), shared_secret_b64: b64(sharedSecret) });
       }
       case "kem_decapsulate": {
         const a = alg();
         providerAllows(a, "kem");
         const raw = b64Field(req, "private_key_b64");
-        single(a);
-        const key = p.importPrivate(a, raw);
+        const hybrid = a === X25519_MLKEM768;
+        const key = hybrid ? importHybrid(p, raw) : p.importPrivate(a, raw);
         const ct = b64Field(req, "ciphertext_b64");
-        return respond({ shared_secret_b64: b64(p.kemDecapsulate(a, key, ct)) });
+        const secret = hybrid ? hybridDecapsulate(p, key, ct) : p.kemDecapsulate(a, key, ct);
+        return respond({ shared_secret_b64: b64(secret) });
       }
       case "sign": {
         const a = alg();
         providerAllows(a, "signature");
         const raw = b64Field(req, "private_key_b64");
-        single(a);
-        const key = p.importPrivate(a, raw);
+        const composed = isComposed(a);
+        const key = composed ? importComposite(p, a, raw) : p.importPrivate(a, raw);
         const msg = b64Field(req, "message_b64");
         const ctx = optB64(req, "context_b64") ?? Buffer.alloc(0);
-        return respond({ signature_b64: b64(p.sign(a, key, msg, ctx)) });
+        const sig = composed ? compositeSign(p, a, key, msg, ctx) : p.sign(a, key, msg, ctx);
+        return respond({ signature_b64: b64(sig) });
       }
       case "verify": {
         const a = alg();
@@ -150,8 +149,8 @@ export class NativeCore {
         const msg = b64Field(req, "message_b64");
         const sig = b64Field(req, "signature_b64");
         const ctx = optB64(req, "context_b64") ?? Buffer.alloc(0);
-        single(a);
-        return respond({ valid: p.verify(a, pk, msg, sig, ctx) });
+        const valid = isComposed(a) ? compositeVerify(p, a, pk, msg, sig, ctx) : p.verify(a, pk, msg, sig, ctx);
+        return respond({ valid });
       }
       default:
         return undefined;

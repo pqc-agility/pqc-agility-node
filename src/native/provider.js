@@ -60,6 +60,8 @@ export class NodeProvider {
   }
 
   digest(algorithm, data) {
+    // SHAKE256-512: the composite MLDSA87-Ed448-SHAKE256's prehash, outside the registry.
+    if (algorithm === "SHAKE256-512") return crypto.createHash("shake256", { outputLength: 64 }).update(data).digest();
     this.require(algorithm);
     const name = HASHES[algorithm];
     if (!name) throw providerUnavailable();

@@ -85,8 +85,21 @@ export function publicKeyFromRaw(algorithm, raw) {
 // ECDSA P-384: SEC 1 private keys as the core stores them, SPKI around an uncompressed point.
 const P384_SPKI_PREFIX = Buffer.from("3076301006072a8648ce3d020106052b81040022036200", "hex");
 
+// The one private key form the core accepts: an RFC 5915 ECPrivateKey with the 48-byte scalar and
+// the curve, and no public key (the Rust OpenSSL provider, p384_from_der).
+const P384_DER_PREFIX = Buffer.from("303e0201010430", "hex");
+const P384_DER_SUFFIX = Buffer.from("a00706052b81040022", "hex");
+
 export function p384PrivateKey(der) {
-  return crypto.createPrivateKey({ key: Buffer.from(der), format: "der", type: "sec1" });
+  const bytes = Buffer.from(der);
+  if (
+    bytes.length !== P384_DER_PREFIX.length + 48 + P384_DER_SUFFIX.length ||
+    !bytes.subarray(0, P384_DER_PREFIX.length).equals(P384_DER_PREFIX) ||
+    !bytes.subarray(bytes.length - P384_DER_SUFFIX.length).equals(P384_DER_SUFFIX)
+  ) {
+    throw new RangeError("P-384 private key form");
+  }
+  return crypto.createPrivateKey({ key: bytes, format: "der", type: "sec1" });
 }
 
 export function p384PublicKey(point) {
