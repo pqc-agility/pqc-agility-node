@@ -9,7 +9,7 @@ This package implements the [PQC Agility specification](https://github.com/pqc-a
 [`pqc-agility-rust`](https://github.com/pqc-agility/pqc-agility-rust), through its C ABI, called
 with [Koffi](https://koffi.dev/) (no compiler needed).
 
-**Status:** beta, on [npm](https://www.npmjs.com/package/@pqc-agility/pqc-agility) as `0.1.0-beta.14`: good for evaluation and prototypes, not for production data yet. Node.js 24 and 26.
+**Status:** beta, on [npm](https://www.npmjs.com/package/@pqc-agility/pqc-agility) as `0.1.0-beta.15`: good for evaluation and prototypes, not for production data yet. Node.js 24 and 26.
 
 ## Handles
 
