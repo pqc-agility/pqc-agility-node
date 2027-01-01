@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { NativeCore, CoreError } from "../src/native/core.js";
 import { NodeProvider } from "../src/native/provider.js";
+import { isComposed } from "../src/native/composed.js";
 
 // The pinned Rust core and its specification (no native library needed: helpers.js loads one).
 const RUST = process.env.PQCA_RUST_DIR || join(dirname(fileURLToPath(import.meta.url)), "..", "rust");
@@ -54,7 +55,9 @@ class TapedProvider extends NodeProvider {
     return r;
   }
 
+  // Hybrids and composites are taped part by part: the provider splits them and calls these again.
   kemEncapsulate(algorithm, publicKey) {
+    if (isComposed(algorithm)) return super.kemEncapsulate(algorithm, publicKey);
     this.require(algorithm);
     const h = sha256(publicKey);
     const e = this.take(this.encapsulations, (x) => x.algorithm === algorithm && x.public_key_sha256 === h, "encapsulation");
@@ -62,6 +65,7 @@ class TapedProvider extends NodeProvider {
   }
 
   sign(algorithm, privateKey, message, context) {
+    if (isComposed(algorithm)) return super.sign(algorithm, privateKey, message, context);
     const h = sha256(message);
     const c = Buffer.from(context).toString("hex");
     const s = this.take(this.signatures, (x) => x.algorithm === algorithm && x.message_sha256 === h && x.context === c, "signature");
