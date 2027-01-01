@@ -119,8 +119,26 @@ describe("with PostgreSQL", { skip }, () => {
         assert.equal(cp.signer_key_id, key.signer_key_id);
         assert.ok((await admin.checkpoints()).some((c) => JSON.stringify(c) === JSON.stringify(cp)));
         assert.ok((await admin.verifyAuditChainWith([cp])) >= 2);
-        const forged = { ...cp, event_count: String(Number(cp.event_count) + 1) };
+        // The whole report: what the checkpoints covered, and the stored ones without a copy.
+        const others = (await admin.checkpoints()).map((c) => c.checkpoint_id).filter((id) => id !== cp.checkpoint_id);
+        const audit = await admin.verifyAuditChainReport([cp], { minCheckpoints: 1 });
+        assert.deepEqual(audit, {
+          events: audit.events, checkpointsChecked: 1, checkpointCoveredEvents: cp.event_count,
+          checkpointsSkipped: [], storedNotInCopies: others,
+        });
+        assert.ok(audit.events >= cp.event_count);
+        assert.equal(typeof cp.event_count, "number"); // integers in the JSON form (0.2.0)
+        assert.ok(cp.last_event_id);
+        const forged = { ...cp, event_count: cp.event_count + 1 };
         await assert.rejects(admin.verifyAuditChainWith([forged]), PqcaError);
+        // The coverage rule: the checkpoint covers its events, not more.
+        assert.ok((await admin.verifyAuditChainWith([cp], { minCheckpoints: 1, minCoveredEvents: cp.event_count })) >= 2);
+        await assert.rejects(admin.verifyAuditChainWith([cp], { minCheckpoints: 2 }), { name: "PqcaError", reason: "store_data_invalid" });
+        await assert.rejects(admin.verifyAuditChainWith([cp], { minCoveredEvents: cp.event_count + 1 }), { name: "PqcaError", reason: "store_data_invalid" });
+        await assert.rejects(admin.verifyAuditChainWith([cp], { minCheckpoints: -1 }), { name: "PqcaError", reason: "invalid_request" });
+        // The field name before 0.2.0 is refused.
+        const { last_event_id: last, ...rest } = cp;
+        await assert.rejects(admin.verifyAuditChainWith([{ ...rest, last_audit_event_id: last }]), { name: "PqcaError", reason: "invalid_request" });
       }
       {
         await using prov = await Provisioning.open(config("PQCA_NODE_PROV", { audit_checkpoints: signed }));
@@ -133,19 +151,37 @@ describe("with PostgreSQL", { skip }, () => {
         const report = await erasure.verifyEventChain();
         const cp = await erasure.writeErasureCheckpoint();
         assert.equal(cp.chain_name, "data_subject_erasure_events");
-        assert.equal(cp.event_count, String(report.events));
+        assert.equal(cp.event_count, report.events);
         assert.ok((await erasure.erasureCheckpoints()).some((c) => JSON.stringify(c) === JSON.stringify(cp)));
         // Stored checkpoints too: those of other runs in a shared database are under keys not
         // trusted here, and are refused.
         const stored = await erasure.erasureCheckpoints();
+        const covered = { checkpointCoveredEvents: report.events, checkpointsSkipped: [] };
         if (stored.every((c) => c.signer_key_id === key.signer_key_id)) {
           const checked = await erasure.verifyEventChainWithCheckpoints([cp], { includeStored: true, previous: report });
-          assert.deepEqual(checked, { ...report, checkpointsChecked: stored.length }); // the kept copy and its row are one
+          // The kept copy and its row are one checkpoint.
+          assert.deepEqual(checked, { ...report, ...covered, checkpointsChecked: stored.length });
         } else {
           await assert.rejects(erasure.verifyEventChainWithCheckpoints([cp], { includeStored: true }), PqcaError);
         }
-        assert.deepEqual(await erasure.verifyEventChainWithCheckpoints([cp], { previous: report }), { ...report, checkpointsChecked: 1 });
-        const past = { ...cp, event_count: String(report.events + 1) };
+        // Copies without the stored rows: the report names the stored checkpoints not among them.
+        const missing = stored.map((c) => c.checkpoint_id).filter((id) => id !== cp.checkpoint_id);
+        assert.deepEqual(
+          await erasure.verifyEventChainWithCheckpoints([cp], { previous: report }),
+          { ...report, ...covered, checkpointsChecked: 1, storedNotInCopies: missing },
+        );
+        await assert.rejects(erasure.verifyEventChainWithCheckpoints([cp], { minCheckpoints: 2 }), { name: "PqcaError", reason: "store_data_invalid" });
+        await assert.rejects(erasure.verifyEventChainWithCheckpoints([cp], { minCoveredEvents: 1.5 }), { name: "PqcaError", reason: "invalid_request" });
+        // The replay checks the chain against the checkpoints first, with the same rule.
+        const since = Date.now() * 1000 - 60_000_000; // microseconds, a minute ago
+        const replayed = await erasure.replayErasureEvents(since, actor(), { checkpoints: [cp], includeStored: false, minCheckpoints: 1 });
+        assert.deepEqual(Object.keys(replayed), ["keysDeleted", "holdChanges"]);
+        await assert.rejects(
+          erasure.replayErasureEvents(since, actor(), { checkpoints: [cp], includeStored: false, minCheckpoints: 2 }),
+          { name: "PqcaError", reason: "store_data_invalid" },
+        );
+        await assert.rejects(erasure.replayErasureEvents(since, actor(), { checkpoint: [cp] }), { name: "PqcaError", reason: "invalid_request" });
+        const past = { ...cp, event_count: report.events + 1 };
         await assert.rejects(erasure.verifyEventChainWithCheckpoints([past]), PqcaError);
         const refused = { name: "PqcaError", reason: "invalid_request" };
         await assert.rejects(erasure.verifyEventChainWithCheckpoints(cp), refused);

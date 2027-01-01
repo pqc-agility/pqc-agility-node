@@ -7,6 +7,28 @@ export type Bytes = Uint8Array | string;
 export type Config = Record<string, unknown>;
 export type Json = Record<string, any>;
 
+/** Options of a verification against signed checkpoints. */
+export interface CheckpointOptions {
+  /** Also check the checkpoints stored in the database. */
+  includeStored?: boolean;
+  /** Reject unless at least this many distinct checkpoints were checked. */
+  minCheckpoints?: number;
+  /** Reject unless the newest checked checkpoint covers at least this many events. */
+  minCoveredEvents?: number;
+}
+
+/** What a verification against signed checkpoints covered. */
+export interface CheckpointCoverage {
+  /** Distinct checkpoints checked. */
+  checkpointsChecked: number;
+  /** Events covered by the newest checked checkpoint. */
+  checkpointCoveredEvents: number;
+  /** Checkpoints signed by a disabled key: not checked. */
+  checkpointsSkipped: string[];
+  /** Stored checkpoint ids missing from the copies given (only when copies were given without includeStored). */
+  storedNotInCopies?: string[];
+}
+
 /** A failed call: `reason` is a stable code (for example `key_not_found`, `invalid_request`). */
 export class PqcaError extends Error {
   readonly reason: string;
@@ -136,7 +158,10 @@ export class Provisioning extends Handle {
   completeValidation(jobId: string, actor: Actor): Promise<boolean>;
   cutOver(jobId: string, reason: string, actor: Actor): Promise<void>;
   verifyAuditChain(): Promise<number>;
-  verifyAuditChainWith(checkpoints: readonly Json[], options?: { includeStored?: boolean }): Promise<number>;
+  /** Rejects unless at least `minCheckpoints` distinct checkpoints were checked and the newest covers `minCoveredEvents` events. */
+  verifyAuditChainWith(checkpoints: readonly Json[], options?: CheckpointOptions): Promise<number>;
+  /** `verifyAuditChainWith`, resolving to the whole report: the events and what the checkpoints covered. */
+  verifyAuditChainReport(checkpoints: readonly Json[], options?: CheckpointOptions): Promise<{ events: number } & CheckpointCoverage>;
   writeCheckpoint(): Promise<Json>;
   checkpoints(): Promise<Json[]>;
   generateCheckpointKey(): Promise<{ key_file: string; signer_key_id: string; public_key_b64: string }>;
@@ -181,14 +206,15 @@ export class Erasure extends Handle {
   verifyEventChain(): Promise<{ events: number; unchainedBeforeUpgrade: number; lastRowHash: string; lastErasureEventId: string | null }>;
   /** `verifyEventChain`, and also checks the chain against `previous`, the result of an earlier verification kept outside the database: its `lastRowHash` must still be the hash of event number `events`. A missing or malformed report is refused (`invalid_request`). Until you have a real report, call `verifyEventChain`. */
   verifyEventChainWith(previous: { events: number; lastRowHash: string }): Promise<{ events: number; unchainedBeforeUpgrade: number; lastRowHash: string; lastErasureEventId: string | null }>;
-  /** `verifyEventChain` (with `options.previous`: `verifyEventChainWith`), and checks the chain against signed checkpoints kept outside the database (and, with `includeStored`, the stored ones) under `audit_checkpoints.trusted_keys`. A call that ends with no checkpoint to check is refused (`invalid_request`), never passed as checked; `checkpointsChecked` counts each checkpoint once. */
-  verifyEventChainWithCheckpoints(checkpoints: readonly Json[], options?: { includeStored?: boolean; previous?: { events: number; lastRowHash: string } }): Promise<{ events: number; unchainedBeforeUpgrade: number; lastRowHash: string; lastErasureEventId: string | null; checkpointsChecked: number }>;
-  /** Writes a signed checkpoint of the erasure event chain with `audit_checkpoints.signer`. */
+  /** `verifyEventChain` (with `options.previous`: `verifyEventChainWith`), and checks the chain against signed checkpoints kept outside the database (and, with `includeStored`, the stored ones) under `erasure_checkpoints.trusted_keys` (`audit_checkpoints.trusted_keys` without that section). A call that ends with no checkpoint to check is refused (`invalid_request`), never passed as checked; `checkpointsChecked` counts each checkpoint once. */
+  verifyEventChainWithCheckpoints(checkpoints: readonly Json[], options?: CheckpointOptions & { previous?: { events: number; lastRowHash: string } }): Promise<{ events: number; unchainedBeforeUpgrade: number; lastRowHash: string; lastErasureEventId: string | null } & CheckpointCoverage>;
+  /** Writes a signed checkpoint of the erasure event chain with `erasure_checkpoints.signer` (`audit_checkpoints.signer` without that section). */
   writeErasureCheckpoint(): Promise<Json>;
   /** The checkpoints stored in `data_subject_erasure_checkpoints`, oldest first. */
   erasureCheckpoints(): Promise<Json[]>;
-  /** After a restore of the subject keys: checks the chain, then replays erasures and legal holds since the backup (Unix milliseconds, not later than now), recording `replayed` events under `actor`. */
-  replayErasureEvents(sinceDatetimeEpoch: number | bigint, actor: Actor): Promise<{ keysDeleted: number; holdChanges: number }>;
+  /** After a restore of the subject keys: checks the chain, then replays erasures and legal holds since the backup (microseconds since the Unix epoch, not later than now), recording `replayed` events under `actor`. */
+  /** With trusted keys, checks the chain against the stored checkpoints (and `checkpoints`, copies kept elsewhere) before replaying; without them, the hash chain alone, and a `minCheckpoints` of 1 or more then rejects (`store_data_invalid`). */
+  replayErasureEvents(sinceDatetimeEpoch: number | bigint, actor: Actor, options?: CheckpointOptions & { checkpoints?: readonly Json[] }): Promise<{ keysDeleted: number; holdChanges: number }>;
 }
 
 /** "whole_file" checks every chunk before writing any plaintext; "progressive" writes each

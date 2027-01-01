@@ -715,11 +715,34 @@ export class Provisioning extends Handle {
     return Number((await this.call("verify_audit_chain", {})).events);
   }
 
-  /** Verifies the audit hash chain and checks it against signed checkpoints kept elsewhere. */
+  /** Verifies the audit hash chain and checks it against signed checkpoints kept elsewhere;
+   * `minCheckpoints` and `minCoveredEvents` reject unless that much was checked. Resolves to the
+   * number of events. */
   async verifyAuditChainWith(checkpoints, options) {
-    const { includeStored = false } = checkOptions("verifyAuditChainWith", options, ["includeStored"]);
-    const r = await this.call("verify_audit_chain", { checkpoints: [...checkpoints], include_stored: includeStored });
-    return Number(r.events);
+    return (await this.#auditChain("verifyAuditChainWith", checkpoints, options)).events;
+  }
+
+  /** verifyAuditChainWith, resolving to the whole report: `events`, `checkpointsChecked`
+   * (distinct checkpoints), `checkpointCoveredEvents` (events covered by the newest one),
+   * `checkpointsSkipped` (ids signed by a disabled key) and, when copies were given without
+   * includeStored, `storedNotInCopies` (stored checkpoint ids missing from the copies). */
+  async verifyAuditChainReport(checkpoints, options) {
+    return this.#auditChain("verifyAuditChainReport", checkpoints, options);
+  }
+
+  async #auditChain(method, checkpoints, options) {
+    if (!Array.isArray(checkpoints)) {
+      throw new PqcaError("invalid_request", `${method} needs a list of checkpoints (empty only with includeStored; the chain alone is verifyAuditChain)`);
+    }
+    const { includeStored = false, minCheckpoints, minCoveredEvents } = checkOptions(
+      method, options, ["includeStored", "minCheckpoints", "minCoveredEvents"],
+    );
+    const r = await this.call("verify_audit_chain", {
+      checkpoints: [...checkpoints],
+      include_stored: includeStored,
+      ...coverageRule(method, minCheckpoints, minCoveredEvents),
+    });
+    return { events: Number(r.events), ...coverageReport(r) };
   }
 
   /** Writes a signed checkpoint of the audit chain with `audit_checkpoints.signer`. */
@@ -982,18 +1005,26 @@ export class Erasure extends Handle {
    * verifyEventChain (with `options.previous`: verifyEventChainWith), and also checks the chain
    * against signed checkpoints (the objects writeErasureCheckpoint returned, kept outside the
    * database), and with `options.includeStored` also the stored ones; signatures are checked
-   * under `audit_checkpoints.trusted_keys`. Rejects on a rebuilt chain, removed events, an
-   * unknown key, a checkpoint of the audit chain, or one past the end of the chain. Resolves to
-   * the verifyEventChain result plus `checkpointsChecked`.
+   * under `erasure_checkpoints.trusted_keys` (`audit_checkpoints.trusted_keys` without that section). Rejects on a rebuilt chain, removed events, an
+   * unknown key, a checkpoint of the audit chain, or one past the end of the chain; with
+   * `options.minCheckpoints` / `options.minCoveredEvents`, also unless that much was checked.
+   * Resolves to the verifyEventChain result plus `checkpointsChecked` (distinct checkpoints),
+   * `checkpointCoveredEvents` (events covered by the newest one), `checkpointsSkipped` (ids
+   * signed by a disabled key) and, when copies were given without includeStored,
+   * `storedNotInCopies` (stored checkpoint ids missing from the copies).
    */
   async verifyEventChainWithCheckpoints(checkpoints, options) {
     if (!Array.isArray(checkpoints)) {
       throw new PqcaError("invalid_request", "verifyEventChainWithCheckpoints needs a list of checkpoints (empty only with includeStored; the chain alone is verifyEventChain)");
     }
-    const { includeStored = false, previous } = checkOptions(
-      "verifyEventChainWithCheckpoints", options, ["includeStored", "previous"],
+    const { includeStored = false, previous, minCheckpoints, minCoveredEvents } = checkOptions(
+      "verifyEventChainWithCheckpoints", options, ["includeStored", "previous", "minCheckpoints", "minCoveredEvents"],
     );
-    const request = { checkpoints: [...checkpoints], include_stored: includeStored };
+    const request = {
+      checkpoints: [...checkpoints],
+      include_stored: includeStored,
+      ...coverageRule("verifyEventChainWithCheckpoints", minCheckpoints, minCoveredEvents),
+    };
     if (previous !== undefined) {
       if (
         previous === null || typeof previous !== "object" ||
@@ -1010,8 +1041,9 @@ export class Erasure extends Handle {
     return this.#eventChain(request);
   }
 
-  /** Writes a signed checkpoint of the erasure event chain with `audit_checkpoints.signer` (one
-   * signer serves both chains). Keep the returned object outside the database. */
+  /** Writes a signed checkpoint of the erasure event chain with `erasure_checkpoints.signer`
+   * (`audit_checkpoints.signer` without that section). Keep the returned object outside the
+   * database. */
   async writeErasureCheckpoint() {
     return this.call("write_erasure_checkpoint", {});
   }
@@ -1029,10 +1061,7 @@ export class Erasure extends Handle {
       lastRowHash: r.last_row_hash,
       lastErasureEventId: r.last_erasure_event_id ?? null,
     };
-    if ("checkpoints" in request) {
-      report.checkpointsChecked = Number(r.checkpoints_checked);
-    }
-    return report;
+    return "checkpoints" in request ? { ...report, ...coverageReport(r) } : report;
   }
 
   /**
@@ -1041,13 +1070,61 @@ export class Erasure extends Handle {
    * (rejects if it fails), then deletes again every key erased since (a key created after its
    * erasure is kept) and every key with a tombstone, and sets legal holds again from the hold
    * records. Each data subject whose keys changed gets a `replayed` event recorded under `actor`.
-   * Safe to repeat. Resolves to `{ keysDeleted, holdChanges }`.
+   * Safe to repeat. With trusted keys under `erasure_checkpoints.trusted_keys` (`audit_checkpoints.trusted_keys` without that section), the chain is
+   * also checked against the stored checkpoints first (without trusted keys, the hash chain
+   * alone, and a `minCheckpoints` of 1 or more then rejects); `options.checkpoints` adds copies kept outside
+   * the database, `options.includeStored` (default: true when keys are trusted) says whether the
+   * stored ones count, and `options.minCheckpoints` / `options.minCoveredEvents` reject the
+   * replay unless that much was checked. Resolves to `{ keysDeleted, holdChanges }`.
    */
-  async replayErasureEvents(sinceDatetimeEpoch, actor) {
-    const r = await this.call("replay_erasure_events", { since_datetime_epoch: String(sinceDatetimeEpoch), actor });
+  async replayErasureEvents(sinceDatetimeEpoch, actor, options) {
+    const { checkpoints, includeStored, minCheckpoints, minCoveredEvents } = checkOptions(
+      "replayErasureEvents", options, ["checkpoints", "includeStored", "minCheckpoints", "minCoveredEvents"],
+    );
+    const request = {
+      since_datetime_epoch: String(sinceDatetimeEpoch),
+      actor,
+      ...coverageRule("replayErasureEvents", minCheckpoints, minCoveredEvents),
+    };
+    if (checkpoints !== undefined) {
+      if (!Array.isArray(checkpoints)) {
+        throw new PqcaError("invalid_request", "replayErasureEvents: options.checkpoints must be a list of checkpoints");
+      }
+      request.checkpoints = [...checkpoints];
+    }
+    if (includeStored !== undefined) request.include_stored = includeStored;
+    const r = await this.call("replay_erasure_events", request);
     return { keysDeleted: Number(r.keys_deleted), holdChanges: Number(r.hold_changes) };
   }
 
+}
+
+/** The coverage rule of a checkpoint verification: `minCheckpoints` distinct checkpoints, and
+ * `minCoveredEvents` events covered by the newest one (both optional, non-negative integers). */
+function coverageRule(method, minCheckpoints, minCoveredEvents) {
+  const rule = {};
+  for (const [name, key, v] of [
+    ["minCheckpoints", "min_checkpoints", minCheckpoints],
+    ["minCoveredEvents", "min_covered_events", minCoveredEvents],
+  ]) {
+    if (v === undefined) continue;
+    if (!Number.isSafeInteger(v) || v < 0) {
+      throw new PqcaError("invalid_request", `${method}: options.${name} must be a non-negative integer`);
+    }
+    rule[key] = v;
+  }
+  return rule;
+}
+
+/** The coverage fields of a verification against checkpoints. */
+function coverageReport(r) {
+  const report = {
+    checkpointsChecked: Number(r.checkpoints_checked),
+    checkpointCoveredEvents: Number(r.checkpoint_covered_events),
+    checkpointsSkipped: [...(r.checkpoints_skipped ?? [])],
+  };
+  if (r.stored_not_in_copies !== undefined) report.storedNotInCopies = [...r.stored_not_in_copies];
+  return report;
 }
 
 // ---- Core
