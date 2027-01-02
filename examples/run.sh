@@ -48,7 +48,7 @@ done
 export PQCA_DB_DATABASE=pqca
 
 examples=("$@")
-[ ${#examples[@]} -gt 0 ] || examples=(sign first-column fields envelope erasure rotation messages cbom files core)
+[ ${#examples[@]} -gt 0 ] || examples=(sign first-column fields envelope erasure rotation messages cbom files core native-backend)
 for example in "${examples[@]}"; do
   echo "== $example"
   if [ "$example" = sign ]; then

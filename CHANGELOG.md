@@ -8,6 +8,25 @@ says what to check when you update. Changes in the Rust core itself are in its
 
 ## [Unreleased]
 
+### Added
+
+- Native backend (preview, off by default): a `Core` can run algorithms with `node:crypto`
+  instead of the Rust core, per algorithm, with the settings `crypto.backend` (`core`, `native`,
+  `auto`), `crypto.provider_order` and `crypto.algorithm_backends`; `PQCA_CRYPTO_BACKEND`
+  overrides `crypto.backend`. The same formats: values written by either backend are read by
+  the other. See "Native backend (preview)" in the README, and `examples/native-backend.mjs`.
+- `backends()` and `providers()` on `Core` and `Engine`: which backend and provider run each
+  algorithm.
+- One line on standard error when the native backend serves anything (nothing by default).
+
+### Changed
+
+- The backend settings are checked with the same rules and messages in every language (the
+  spec's `backend-map-v1` vectors). `Engine` still runs all of its cryptography in the core and
+  refuses native settings. The core reports malformed ML-KEM ciphertexts and public keys, X25519
+  low-order points and ML-DSA contexts over 255 bytes as `invalid_input` (was
+  `provider_failure`).
+
 ## [0.2.0-beta.1] - 2027-01-01
 
 0.2.0 starts afresh: every time in the database and in messages is in microseconds, and it needs

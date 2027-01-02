@@ -1,4 +1,5 @@
-// Generated from pqc-agility-ffi src/lib.rs (operations::CORE and CORE_FIELDS) at the pinned core.
+// Generated from pqc-agility-ffi src/lib.rs (operations::CORE and CORE_FIELDS) at the pinned core,
+// except the read-only `providers`: it describes the Rust core handle, which always answers it.
 // The operations of the core handle, in the core's order.
 export const CORE_OPERATIONS = Object.freeze(["import_field_keys", "import_wire_keys", "release_keys", "protect_field", "open_field", "blind_indexes", "protect_log_field", "open_log_field", "protect_subject_field", "verify_subject_field", "decrypt_subject_field", "parse_wire", "seal_wire", "open_wire", "file_prefix_length", "file_footer_length", "seal_file_start", "seal_file_chunk", "seal_file_finish", "open_file_start", "open_file_chunk", "file_chunk_location", "file_chunks_for_range", "verify_file_start", "verify_file_chunk", "verify_file_finish", "file_close", "random_bytes", "generate_key", "digest", "mac", "mac_verify", "encrypt", "decrypt", "kem_encapsulate", "kem_decapsulate", "sign", "verify"]);
 
