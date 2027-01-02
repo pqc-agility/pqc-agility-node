@@ -61,7 +61,8 @@ for example in "${examples[@]}"; do
     # pqca.json (the table comes from first-column.sql, loaded with the schema).
     work=$(mktemp -d)
     cp examples/config/development.json "$work/pqca.json"
-    out=$(cd "$work" && "$node" "$OLDPWD/examples/first-column.mjs")
+    root=$(pwd -W 2>/dev/null || pwd) # a Windows path on Git Bash, where paths are not converted
+    out=$(cd "$work" && "$node" "$root/examples/first-column.mjs")
     rm -rf "$work"
     echo "$out"
     [[ "$out" =~ ^customer\ [0-9a-f-]{36}:\ \+919876543210$ ]] || { echo "first-column printed something else"; exit 1; }
