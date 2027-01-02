@@ -87,9 +87,13 @@ the `crypto` section of the configuration:
 | `crypto.provider_order` (for `auto`) | `["core", "native"]` in the order to try | `["core", "native"]` |
 | `crypto.algorithm_backends` | an algorithm → `core` or `native` | none |
 
-The environment variable `PQCA_CRYPTO_BACKEND` overrides `crypto.backend`. To go back to the
-core, set `crypto.backend` to `core` (or remove it); nothing else changes, and values written by
-either backend are read by the other.
+The settings belong in the application's own configuration file. `algorithm_backends` lists
+exceptions only: an algorithm not named follows `crypto.backend`. The environment variable
+`PQCA_CRYPTO_BACKEND` overrides `crypto.backend`. To go back to the core, set `crypto.backend` to
+`core` (or remove it); nothing else changes, and values written by either backend are read by
+the other. The settings are checked, and refused, with the same rules and messages as in the
+Rust crate and the other packages (the spec's `backend-map-v1` vectors, run in this package's
+tests).
 
 - The formats, rules and checks are the same: the native backend passes the same test vectors
   as the core, byte for byte, and values cross-check both ways.
@@ -97,11 +101,16 @@ either backend are read by the other.
   checkpoints, the key change check and identifiers stay in the core, and `Engine` runs all of its
   cryptography in the core (it refuses native settings).
 - At startup a probe checks each algorithm in `node:crypto` once (about 0.3 s, only when a
-  setting can choose native); `core.backends()` returns the map. Node.js 24 or later with OpenSSL 3.5 or later provides ML-KEM, ML-DSA and SLH-DSA.
+  setting can choose native). `core.backends()` returns the map (algorithm → `core`, `native`
+  or `none`), and `core.providers()` the provider running each algorithm (for example
+  `aws-lc-rs`, or `node:crypto (OpenSSL 3.5.5)`). Node.js 24 or later with OpenSSL 3.5 or later provides ML-KEM, ML-DSA and SLH-DSA.
 - `node:crypto` has no KMAC: KMAC256 runs in the core under `auto`, and is refused under
   `native`. XCHACHA20, X-Wing, HQC, RSA-4096 and AES-256-KW are not served natively yet.
-- Fail closed: a pin to `native` that this Node.js cannot serve, an unknown algorithm, or native
-  with `require_validated_module` refuses to start and names what is missing.
+- Fail closed: a pin its backend cannot serve (to `native` where this Node.js lacks the
+  algorithm, or to `core` where the core does), an unknown algorithm, or native with
+  `require_validated_module` refuses to start and names what is missing.
+- `native` does not select a cryptographic module: where a particular module is required, use
+  the core with `crypto.core_providers` and `require_validated_module`.
 - Key memory: releasing a key set zeroes the key bytes held in JavaScript, but private keys held
   by `node:crypto` live in OpenSSL until the garbage collector frees them, and copies made by
   the JavaScript engine cannot be reached. With the core, keys stay in the core's memory and are

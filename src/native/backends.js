@@ -46,53 +46,76 @@ export function nativeGap(algorithm, served) {
 }
 
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const byBytes = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b));
 
 /**
- * Reads the backend settings of a deployment configuration (a plain object). Returns the map
- * (algorithm → "core" or "native", or "none" when the chosen backend cannot serve it), and the
- * configuration for the Rust core without the settings it leaves to language packages.
+ * Reads and checks the three settings (the rules shared by every language, vectors
+ * backend-map-v1), in this order: `crypto.backend` (PQCA_CRYPTO_BACKEND first when set and not
+ * empty), `crypto.provider_order`, `crypto.algorithm_backends` (names in byte order). Returns
+ * the settings and the configuration for the Rust core without them: they are the package's.
  */
-export function backendSettings(cfg, served, env = process.env) {
+export function parseBackends(cfg, env = process.env) {
   const crypto = isObject(cfg?.crypto) ? cfg.crypto : {};
-  const backend = env.PQCA_CRYPTO_BACKEND || crypto.backend || "core";
+  const fromEnv = typeof env.PQCA_CRYPTO_BACKEND === "string" && env.PQCA_CRYPTO_BACKEND !== "";
+  const written = fromEnv ? env.PQCA_CRYPTO_BACKEND : crypto.backend;
+  const backend = written === undefined ? "core" : written;
   if (!["core", "native", "auto"].includes(backend)) {
-    throw config(`crypto.backend must be core, native, or auto${env.PQCA_CRYPTO_BACKEND ? " (PQCA_CRYPTO_BACKEND)" : ""}`);
+    throw config(`crypto.backend must be core, native, or auto${fromEnv ? " (PQCA_CRYPTO_BACKEND)" : ""}`);
   }
   const order = crypto.provider_order ?? ["core", "native"];
-  if (!Array.isArray(order) || order.length === 0 || order.some((b) => !BACKENDS.includes(b)) || new Set(order).size !== order.length) {
+  if (!Array.isArray(order) || order.length === 0 || order.length > 2 || order.some((b) => !BACKENDS.includes(b)) || new Set(order).size !== order.length) {
     throw config("crypto.provider_order must list core and native, each at most once");
   }
-  const pins = crypto.algorithm_backends ?? {};
-  if (!isObject(pins)) throw config("crypto.algorithm_backends must be an object");
-  for (const [algorithm, b] of Object.entries(pins)) {
+  const written_pins = crypto.algorithm_backends ?? {};
+  if (!isObject(written_pins)) throw config("crypto.algorithm_backends must be an object");
+  const pins = [];
+  for (const algorithm of Object.keys(written_pins).sort(byBytes)) {
     if (!REGISTRY.has(algorithm)) throw config(`crypto.algorithm_backends: ${algorithm} is not in the algorithm registry`);
+    const b = written_pins[algorithm];
     if (!BACKENDS.includes(b)) throw config(`crypto.algorithm_backends: ${algorithm} must be core or native`);
-    const gap = b === "native" ? nativeGap(algorithm, served) : null;
-    if (gap) throw config(`crypto.algorithm_backends: ${algorithm} is pinned to native, which cannot serve it: ${gap}`);
+    pins.push([algorithm, b]);
   }
+  const requireValidated = crypto.require_validated_module === true;
+  const asksNative = backend === "native" || (backend === "auto" && order[0] === "native") || pins.some(([, b]) => b === "native");
 
-  const map = new Map();
-  for (const algorithm of [...REGISTRY.keys(), "HKDF-SHA-256"]) {
-    const gap = nativeGap(algorithm, served);
-    let b;
-    if (algorithm in pins) b = pins[algorithm];
-    else if (backend === "core") b = "core";
-    else if (backend === "native") b = gap ? "none" : "native";
-    else b = order.find((x) => x === "core" || !gap) ?? "none";
-    map.set(algorithm, b);
-  }
-  const anyNative = [...map.values()].includes("native");
-  if (anyNative && crypto.require_validated_module === true) {
-    throw config("crypto.require_validated_module: the native backend (node:crypto) is not a validated module; use the core");
-  }
-
-  // The Rust core reads the rest of the crypto section; these settings are the package's.
+  // The Rust core reads the rest of the crypto section.
   let coreConfig = cfg;
   if (isObject(cfg?.crypto)) {
     const { backend: _b, provider_order: _o, algorithm_backends: _p, ...rest } = cfg.crypto;
     coreConfig = { ...cfg, crypto: rest };
   }
-  return { map, anyNative, coreConfig };
+  return { backend, order, pins, requireValidated, asksNative, coreConfig };
+}
+
+/**
+ * The backend of every registry algorithm, in registry order: its pin, else `core` or `native`
+ * for those backends, else (auto) the first in `provider_order` that serves it; `none` where the
+ * chosen backend cannot serve it. A pin its backend cannot serve refuses (fail closed), then
+ * `require_validated_module` refuses a map with a native algorithm unless native is validated.
+ * `served.core(a)` says whether the core serves `a`; `served.nativeGap(a)` why native cannot
+ * (null when it can).
+ */
+export function resolveBackends(settings, served) {
+  const serves = (b, a) => (b === "core" ? served.core(a) : b === "native" ? served.nativeGap(a) === null : false);
+  for (const [a, b] of settings.pins) {
+    if (!serves(b, a)) {
+      const gap = b === "native" ? served.nativeGap(a) : null;
+      throw config(`crypto.algorithm_backends: ${a} is pinned to ${b}, which cannot serve it${gap ? `: ${gap}` : ""}`);
+    }
+  }
+  const pinned = new Map(settings.pins);
+  const map = new Map();
+  for (const a of REGISTRY.keys()) {
+    let b;
+    if (pinned.has(a)) b = pinned.get(a);
+    else if (settings.backend === "auto") b = settings.order.find((x) => serves(x, a)) ?? "none";
+    else b = settings.backend;
+    map.set(a, b !== "none" && serves(b, a) ? b : "none");
+  }
+  if (settings.requireValidated && !served.nativeValidated && [...map.values()].includes("native")) {
+    throw config("crypto.require_validated_module: the native backend is not a validated module; use the core");
+  }
+  return map;
 }
 
 // ----------------------------------------------------------------------------- the core's provider form

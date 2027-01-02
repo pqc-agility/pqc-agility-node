@@ -24,7 +24,7 @@
 
 import { PqcaError } from "./errors.js";
 import { lib, take, cstr } from "./ffi.js";
-import { backendSettings, CoreProvider, RoutedProvider, NodeProvider } from "./native/backends.js";
+import { parseBackends, resolveBackends, nativeGap, CoreProvider, RoutedProvider, NodeProvider } from "./native/backends.js";
 import { NativeCore } from "./native/core.js";
 import { CoreError } from "./native/errors.js";
 import { probe } from "./native/probe.js";
@@ -85,21 +85,23 @@ function toJson(value) {
 export { PqcaError };
 
 
-/** The backend map of a Core configuration, and the configuration for the Rust core. The probe
- * of node:crypto runs only when a setting can choose the native backend. */
-function nativeSettings(config) {
-  const crypto = config && typeof config === "object" ? config.crypto : undefined;
-  const pins = crypto && typeof crypto === "object" ? crypto.algorithm_backends : undefined;
-  const mayBeNative =
-    (process.env.PQCA_CRYPTO_BACKEND || crypto?.backend || "core") !== "core" ||
-    (pins && typeof pins === "object" && Object.values(pins).includes("native"));
+/** Runs `f`, giving a CoreError of the native code as a PqcaError. */
+function asPqca(f) {
   try {
-    return backendSettings(config, mayBeNative ? probe().served : new Set());
+    return f();
   } catch (e) {
     if (e instanceof CoreError) throw new PqcaError(e.reason, e.message);
     throw e;
   }
 }
+
+/** The backend settings of a configuration, checked, and the configuration for the Rust core. */
+function nativeSettings(config) {
+  return asPqca(() => parseBackends(config));
+}
+
+/** Who runs `a` natively here: node:crypto on this Node.js's OpenSSL. */
+const NATIVE_PROVIDER = `node:crypto (OpenSSL ${process.versions.openssl})`;
 
 /** The native library's version. */
 export function version() {
@@ -329,7 +331,7 @@ export class Engine extends Handle {
   static kind = "engine";
 
   static async open(config) {
-    if (nativeSettings(config).anyNative) {
+    if (nativeSettings(config).asksNative) {
       throw new PqcaError(
         "invalid_config",
         "the native backend (crypto.backend, crypto.algorithm_backends) runs with Core (io native) in this preview; Engine runs its cryptography in the Rust core",
@@ -1380,27 +1382,64 @@ export class Core extends Handle {
   static kind = "core";
   #native = null;
   #backends = null;
+  #coreProviders = null;
   #closed = false;
 
   constructor(config) {
     super();
     const s = nativeSettings(config);
     this._init(Core._openSync(s.coreConfig));
-    this.#backends = s.map;
-    if (s.anyNative) {
+    try {
+      // What the core serves, from the core itself (a library without the operation serves
+      // every registry algorithm it is asked for).
+      this.#coreProviders = this.#askCoreProviders();
+      const core = this.#coreProviders;
+      // The probe of node:crypto runs only when a setting can choose native.
+      this.#backends = asPqca(() =>
+        resolveBackends(s, {
+          core: (a) => core === null || Object.hasOwn(core, a),
+          nativeGap: (a) => nativeGap(a, probe().served),
+          nativeValidated: false,
+        }),
+      );
+    } catch (e) {
+      this.close();
+      throw e;
+    }
+    if ([...this.#backends.values()].includes("native")) {
       // The native backend (preview): formats and rules in JavaScript; each algorithm's
       // primitives in node:crypto or, through the provider form, in the Rust core.
       const core = new CoreProvider((operation, request) => this.#coreCall(operation, request));
       const native = new NodeProvider(probe().served);
-      this.#native = new NativeCore({ provider: new RoutedProvider(s.map, native, core) });
+      this.#native = new NativeCore({ provider: new RoutedProvider(this.#backends, native, core) });
     }
   }
 
-  /** Which backend runs each algorithm: `core` (the Rust core), `native` (node:crypto), or
-   * `none` (the chosen backend cannot serve it), from `crypto.backend`, `crypto.provider_order`,
-   * `crypto.algorithm_backends` and PQCA_CRYPTO_BACKEND. */
+  #askCoreProviders() {
+    try {
+      return super.callSync("providers", {}).providers;
+    } catch (e) {
+      if (e instanceof PqcaError && e.reason === "unsupported") return null;
+      throw e;
+    }
+  }
+
+  /** Which backend runs each registry algorithm: `core` (the Rust core), `native` (node:crypto),
+   * or `none` (the chosen backend cannot serve it), from `crypto.backend`,
+   * `crypto.provider_order`, `crypto.algorithm_backends` and PQCA_CRYPTO_BACKEND. */
   backends() {
     return Object.fromEntries(this.#backends);
+  }
+
+  /** The provider running each algorithm that a backend serves: for the core, the Rust core's
+   * provider (for example `aws-lc-rs`); for native, `node:crypto (OpenSSL <version>)`. */
+  providers() {
+    const out = {};
+    for (const [a, b] of this.#backends) {
+      if (b === "native") out[a] = NATIVE_PROVIDER;
+      else if (b === "core") out[a] = this.#coreProviders?.[a] ?? "pqc-agility core";
+    }
+    return out;
   }
 
   #coreCall(operation, request) {

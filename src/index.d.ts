@@ -236,6 +236,8 @@ export class Core extends Handle {
   constructor(config: Config);
   /** Which backend runs each algorithm (`core`, `native`, or `none`): Plan 20 preview. */
   backends(): Record<string, "core" | "native" | "none">;
+  /** The provider running each algorithm a backend serves (for example `aws-lc-rs`, or `node:crypto (OpenSSL 3.5.5)`). */
+  providers(): Record<string, string>;
   importFieldKeys(encryption: Json, authentication: Json, blindIndex?: Json[] | null): string;
   releaseKeys(keysId: string): boolean;
   protectField(keysId: string, table: string, column: string, recordPk: readonly string[], plaintext: Bytes, options?: { normalizedForIndex?: string; rowVersion?: number }): Json;

@@ -40,7 +40,18 @@ function interoperates(a, b, authAlgorithm) {
 }
 
 test("the default is the core, and nothing native is loaded", () => {
-  assert.ok(Object.values(reference.backends()).every((b) => b === "core"));
+  const map = reference.backends();
+  assert.ok(Object.values(map).every((b) => b === "core" || b === "none"));
+  assert.equal(map["ML-DSA-65"], "core");
+  // Each algorithm the core serves names its provider (with a library that reports them).
+  assert.ok(reference.providers()["ML-DSA-65"].length > 0);
+  assert.equal(reference.providers()["X-WING"], map["X-WING"] === "none" ? undefined : reference.providers()["X-WING"]);
+});
+
+test("providers() names node:crypto for native algorithms", () => {
+  const auto = new Core(withCrypto({ backend: "auto", provider_order: ["native", "core"] }));
+  assert.match(auto.providers()["ML-DSA-65"], /^node:crypto \(OpenSSL /);
+  assert.equal(auto.backends().KMAC256, "core");
 });
 
 test("backend native: every algorithm node:crypto serves runs natively and interoperates", () => {
