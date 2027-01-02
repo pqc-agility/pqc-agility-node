@@ -77,9 +77,11 @@ other package uses Koffi, or the import fails with a message saying so.
 
 ## Native backend (preview)
 
-By default the Rust core does all the cryptography. A `Core` (io `native`) can instead run
+From 0.2.0-beta.2. By default the Rust core does all the cryptography. A `Core` can instead run
 algorithms with Node.js's own `node:crypto` (OpenSSL), chosen per algorithm with the settings in
-the `crypto` section of the configuration:
+the `crypto` section of the configuration. (Two other uses of "native" are unrelated: the
+native library is the Rust core this package loads, and `io: "native"` in a configuration means
+that the core makes no network or database calls of its own.)
 
 | Setting | Values | Default |
 |---|---|---|
@@ -95,33 +97,69 @@ the other. The settings are checked, and refused, with the same rules and messag
 Rust crate and the other packages (the spec's `backend-map-v1` vectors, run in this package's
 tests).
 
+A `Core` with the native backend: keys come from the core (here a default `Core`), in the stored
+forms of the [key records](https://github.com/pqc-agility/spec/blob/main/docs/pqc_cryptographic_agility_architecture_blueprint_v8_2.md);
+what `protectField` returns is a plain object (`binding`, `ciphertext_b64`, `signature_b64`,
+...) that the application stores as JSON or in separate columns, and either `Core` opens it.
+
+```js
+import { Core } from "@pqc-agility/pqc-agility";
+
+const base = { config_version: 1, profile: "development", io: "native" }; // the smallest Core configuration
+using native = new Core({ ...base, crypto: { backend: "native" } });
+using core = new Core(base);
+const orgId = "0190f1a2-0000-7000-8000-00000000000a"; // your organization's id
+const rowId = "0190f1a2-0000-7000-8000-000000000001"; // the row's primary key
+
+const [encKey] = core.generateKey("AES-256-CTR");
+const [signKey, verifyKey] = core.generateKey("ML-DSA-65");
+const binding = { org_id: orgId, key_label: "patients", key_version: 1 };
+const keySet = (c) =>
+  c.importFieldKeys(
+    { binding, status: "active", cipher: "AES-256-CTR", mode: "symmetric", key_b64: encKey.toString("base64") },
+    { binding, status: "active", algorithm: "ML-DSA-65", secret_b64: signKey.toString("base64"), public_key_b64: verifyKey.toString("base64") },
+  );
+const nativeKeys = keySet(native);
+const coreKeys = keySet(core);
+
+const stored = native.protectField(nativeKeys, "patients", "mrn", [rowId], "MRN-000123"); // the key set comes first
+const plaintext = core.openField(coreKeys, "patients", "mrn", [rowId], stored); // a Buffer
+console.log(native.backends()["ML-DSA-65"], native.providers()["ML-DSA-65"]); // native node:crypto (OpenSSL 3.5.5)
+```
+
+The full program is [`examples/native-backend.mjs`](https://github.com/pqc-agility/pqc-agility-node/blob/main/examples/native-backend.mjs) (not in the npm
+package; no database needed).
+
 - The formats, rules and checks are the same: the native backend passes the same test vectors
   as the core, byte for byte, values cross-check both ways, and malformed or tampered input is
   refused by both with the same reason and message.
 - Only the cryptographic primitives of data operations move. Provisioning, chains, erasure,
   checkpoints, the key change check and identifiers stay in the core, and `Engine` runs all of its
-  cryptography in the core (it refuses native settings). Keys are made by the core: the native
-  backend imports them in the core's stored forms only.
-- At startup a probe checks each algorithm in `node:crypto` once (about 0.3 s, only when a
-  setting can choose native), and when the native backend serves anything, one line on standard
-  error says how many algorithms run natively. `backends()` returns the map (algorithm → `core`,
-  `native`, or `none` where the chosen backend does not serve it), and `providers()` the
-  provider running each algorithm (for example `aws-lc-rs`, or `node:crypto (OpenSSL 3.5.5)`);
-  both are on `Core` and `Engine`. Node.js 24 or later with OpenSSL 3.5 or later provides
+  cryptography in the core (it refuses native settings). Keys are made by the Rust core
+  (`generateKey` on any `Core`, whatever its backend settings); the native backend imports them
+  in the core's stored forms only.
+- At startup a probe checks each algorithm in `node:crypto` once (about 0.3 s, only when an
+  algorithm can end up native; `auto` with the default order `["core", "native"]` needs none and
+  runs everything the core serves in the core). When the native backend serves anything, one line
+  on standard error, once per process, says how many algorithms run natively and how many are
+  not served. `backends()` returns the map (algorithm → `core`, `native`, or `none` where the
+  chosen backend does not serve it), and `providers()` the provider running each algorithm that
+  is served (for example `aws-lc-rs`, or `node:crypto (OpenSSL 3.5.5)`; algorithms mapped to
+  `none` are left out); both are on `Core` and `Engine`. Check `backends()` at startup: an
+  algorithm mapped to `none` is refused only when it is used, with `provider_unavailable`. Node.js 24 or later with OpenSSL 3.5 or later provides
   ML-KEM, ML-DSA and SLH-DSA.
 - `node:crypto` has no KMAC: under `native`, KMAC256 maps to `none` (nothing falls back
   silently); under `auto` with `["native", "core"]` it runs in the core. XCHACHA20, X-Wing, HQC,
   RSA-4096 and AES-256-KW are not served natively yet.
 - Fail closed: a pin its backend cannot serve (to `native` where this Node.js lacks the
   algorithm, or to `core` where the core does not serve it), an unknown algorithm, or native
-  with `require_validated_module` refuses to start and names what is missing.
+  with `crypto.require_validated_module` refuses to start and names what is missing.
 - `native` does not select a cryptographic module: where a particular module is required, use
-  the core with `crypto.core_providers` and `require_validated_module`.
+  the core with `crypto.core_providers` and `crypto.require_validated_module`.
 - Key memory: releasing a key set zeroes the key bytes held in JavaScript, but private keys held
   by `node:crypto` live in OpenSSL until the garbage collector frees them, and copies made by
   the JavaScript engine cannot be reached. With the core, keys stay in the core's memory and are
   zeroed on release.
-- Example: `examples/native-backend.mjs` (no database needed).
 - Speed: `node scripts/bench-native.mjs` compares the two on your machine. In our runs the core
   was faster for most operations (native between 0.25 and 0.97 of the core's rate); the
   X25519MLKEM768 hybrid was about even.
@@ -132,7 +170,7 @@ Complete programs in [`examples/`](examples/), run in CI against PostgreSQL 19 o
 `fields` (setup, protect, search, open), `envelope` (the public-key envelope), `erasure`
 (retention rules, a legal hold, and the scheduled job), `rotation` (a rotation job with a second
 person's approval, checks, and cut-over), `messages` (two organizations), `cbom` (the live CBOM),
-`files` and `core` (no database). Each part connects as its own database user. To run them on
+`files`, `core` and `native-backend` (no database). Each part connects as its own database user. To run them on
 your computer, with Docker or nerdctl and the native library built (see below):
 
 ```sh

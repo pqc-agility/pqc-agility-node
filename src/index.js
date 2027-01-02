@@ -119,10 +119,12 @@ let nativeLineWritten = false;
 function nativeStartupLine(map) {
   if (nativeLineWritten) return;
   nativeLineWritten = true;
-  const n = [...map.values()].filter((b) => b === "native").length;
+  const count = (b) => [...map.values()].filter((x) => x === b).length;
+  const none = count("none");
+  const unserved = none ? `, ${none} not served (refused when used)` : "";
   try {
     process.stderr.write(
-      `pqc-agility: native backend (preview): ${n} algorithms run in ${NATIVE_PROVIDER}; Core.backends() lists them\n`,
+      `pqc-agility: native backend (preview): ${count("native")} algorithms run in ${NATIVE_PROVIDER}${unserved}; Core.backends() lists them\n`,
     );
   } catch {
     // A warning must never stop a Core from opening.
@@ -150,7 +152,11 @@ export class Actor {
 
 // ---- Internals
 
-const b64 = (bytes) => Buffer.from(typeof bytes === "string" ? Buffer.from(bytes, "utf8") : bytes).toString("base64");
+const b64 = (bytes) => {
+  if (typeof bytes === "string") return Buffer.from(bytes, "utf8").toString("base64");
+  if (ArrayBuffer.isView(bytes)) return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
+  throw new PqcaError("invalid_request", `a value to protect or a key must be a string, a Buffer or a Uint8Array (got ${bytes === null ? "null" : typeof bytes})`);
+};
 const unb64 = (text) => Buffer.from(text, "base64");
 const opt = (v) => (v === undefined ? null : v);
 const big = (v) => (v === undefined || v === null ? null : String(v));
@@ -1458,7 +1464,7 @@ export class Core extends Handle {
       this.#backends = asPqca(() =>
         resolveBackends(s, {
           core: (a) => core === null || Object.hasOwn(core, a),
-          nativeGap: (a) => nativeGap(a, probe().served),
+          nativeGap: (a) => nativeGap(a, () => probe().served),
           nativeValidated: false,
         }),
       );
@@ -1508,8 +1514,11 @@ export class Core extends Handle {
   }
 
   callSync(operation, request) {
-    // `providers` describes the Rust core handle, whichever backend runs the operations.
-    if (this.#native === null || operation === "providers") return super.callSync(operation, request);
+    // `providers` describes the Rust core handle, and keys are made by the Rust core
+    // (Blueprint 6.4), whichever backend runs the other operations.
+    if (this.#native === null || operation === "providers" || operation === "generate_key") {
+      return super.callSync(operation, request);
+    }
     if (this.#closed) throw new PqcaError("closed", "the handle is closed");
     const text = toJson(request);
     try {

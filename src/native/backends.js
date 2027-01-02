@@ -39,6 +39,8 @@ const NOT_NATIVE = {
 /** Why the native backend cannot serve `algorithm` here, or null when it can. */
 export function nativeGap(algorithm, served) {
   if (algorithm in NOT_NATIVE) return NOT_NATIVE[algorithm];
+  // A function: the probe runs only when an algorithm needs it.
+  if (typeof served === "function") served = served();
   if (algorithm === "HKDF-SHA-256") return served.has("HMAC-SHA256") ? null : "no HMAC-SHA256 in node:crypto";
   const parts = PARTS[algorithm] ?? [algorithm];
   const missing = parts.filter((p) => !served.has(p));
@@ -292,8 +294,8 @@ export class RoutedProvider {
     return this.for("HKDF-SHA-256").hkdfSha256(ikm, info);
   }
 
+  // Keys are made by the Rust core, whichever backend uses them (Blueprint 6.4).
   generateKey(a) {
-    this.for(a);
     return this.core.generateKey(a);
   }
 }

@@ -154,3 +154,10 @@ test("one startup line on standard error when the native backend serves anything
   assert.equal(core.status, 0, core.stderr);
   assert.equal(core.stderr, "");
 });
+
+test("keys are made by the Rust core whatever the map says, and a value of the wrong type is refused", () => {
+  using native = new Core(withCrypto({ backend: "native" }));
+  assert.equal(native.backends().KMAC256, "none");
+  assert.equal(native.generateKey("KMAC256")[0].length, 32);
+  assert.throws(() => native.protectField("k", "t", "c", PK, { not: "bytes" }), { name: "PqcaError", reason: "invalid_request" });
+});
