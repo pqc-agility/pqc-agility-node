@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { test } from "node:test";
+import { spawnSync } from "node:child_process";
 import { Core, Engine, PqcaError } from "../src/index.js";
 
 const BASE = { config_version: 1, io: "native", profile: "development" };
@@ -134,4 +135,22 @@ test("keys released while a file is sealing still finish it correctly, as in the
   const again = native.importFieldKeys(encryption, authentication);
   native.releaseKeys(again);
   assert.throws(() => native.protectField(again, "t", "c", PK, "x"), (e) => e.reason === "key_not_found");
+});
+
+test("one startup line on standard error when the native backend serves anything, none by default", () => {
+  const script = (backend) => `
+    import { Core } from ${JSON.stringify(new URL("../src/index.js", import.meta.url).href)};
+    const cfg = ${JSON.stringify(BASE)};
+    new Core({ ...cfg, crypto: { backend: ${JSON.stringify(backend)} } });
+    new Core({ ...cfg, crypto: { backend: ${JSON.stringify(backend)} } });`;
+  const run = (backend) =>
+    spawnSync(process.execPath, ["--input-type=module", "-e", script(backend)], { encoding: "utf8", env: process.env });
+  const native = run("native");
+  assert.equal(native.status, 0, native.stderr);
+  const lines = native.stderr.split("\n").filter((l) => l.startsWith("pqc-agility: native backend (preview): "));
+  assert.equal(lines.length, 1, native.stderr);
+  assert.match(lines[0], /^pqc-agility: native backend \(preview\): \d+ algorithms run in node:crypto \(OpenSSL /);
+  const core = run("core");
+  assert.equal(core.status, 0, core.stderr);
+  assert.equal(core.stderr, "");
 });

@@ -103,6 +103,32 @@ function nativeSettings(config) {
 /** Who runs `a` natively here: node:crypto on this Node.js's OpenSSL. */
 const NATIVE_PROVIDER = `node:crypto (OpenSSL ${process.versions.openssl})`;
 
+/** The provider per algorithm, from a backend map and the core's providers (null: unknown). */
+function providersOf(map, core) {
+  const out = {};
+  for (const [a, b] of map) {
+    if (b === "native") out[a] = NATIVE_PROVIDER;
+    else if (b === "core") out[a] = core?.[a] ?? "pqc-agility core";
+  }
+  return out;
+}
+
+let nativeLineWritten = false;
+
+/** One line on standard error, once per process, when the native backend serves anything. */
+function nativeStartupLine(map) {
+  if (nativeLineWritten) return;
+  nativeLineWritten = true;
+  const n = [...map.values()].filter((b) => b === "native").length;
+  try {
+    process.stderr.write(
+      `pqc-agility: native backend (preview): ${n} algorithms run in ${NATIVE_PROVIDER}; Core.backends() lists them\n`,
+    );
+  } catch {
+    // A warning must never stop a Core from opening.
+  }
+}
+
 /** The native library's version. */
 export function version() {
   return lib.version();
@@ -337,9 +363,43 @@ export class Engine extends Handle {
         "the native backend (crypto.backend, crypto.algorithm_backends) runs with Core (io native) in this preview; Engine runs its cryptography in the Rust core",
       );
     }
+    const s = nativeSettings(config);
     const e = new Engine();
     e._init(await Engine._openAsync(config));
+    try {
+      let core = null;
+      try {
+        core = (await e.call("providers", {})).providers;
+      } catch (err) {
+        if (!(err instanceof PqcaError) || err.reason !== "unsupported") throw err;
+      }
+      e.#coreProviders = core;
+      e.#backends = asPqca(() =>
+        resolveBackends(s, {
+          core: (a) => core === null || Object.hasOwn(core, a),
+          nativeGap: () => "Engine runs its cryptography in the Rust core in this preview",
+          nativeValidated: false,
+        }),
+      );
+    } catch (err) {
+      e.close();
+      throw err;
+    }
     return e;
+  }
+
+  #backends = null;
+  #coreProviders = null;
+
+  /** Which backend runs each registry algorithm: `core`, or `none` where the core does not serve
+   * it (Engine runs all of its cryptography in the Rust core in this preview). */
+  backends() {
+    return Object.fromEntries(this.#backends);
+  }
+
+  /** The Rust core's provider running each algorithm it serves (for example `aws-lc-rs`). */
+  providers() {
+    return providersOf(this.#backends, this.#coreProviders);
   }
 
   /** Encrypts and signs a field value; resolves to the stored form (ciphertext, signature,
@@ -1412,6 +1472,7 @@ export class Core extends Handle {
       const core = new CoreProvider((operation, request) => this.#coreCall(operation, request));
       const native = new NodeProvider(probe().served);
       this.#native = new NativeCore({ provider: new RoutedProvider(this.#backends, native, core) });
+      nativeStartupLine(this.#backends);
     }
   }
 
@@ -1434,12 +1495,7 @@ export class Core extends Handle {
   /** The provider running each algorithm that a backend serves: for the core, the Rust core's
    * provider (for example `aws-lc-rs`); for native, `node:crypto (OpenSSL <version>)`. */
   providers() {
-    const out = {};
-    for (const [a, b] of this.#backends) {
-      if (b === "native") out[a] = NATIVE_PROVIDER;
-      else if (b === "core") out[a] = this.#coreProviders?.[a] ?? "pqc-agility core";
-    }
-    return out;
+    return providersOf(this.#backends, this.#coreProviders);
   }
 
   #coreCall(operation, request) {
@@ -1452,7 +1508,8 @@ export class Core extends Handle {
   }
 
   callSync(operation, request) {
-    if (this.#native === null) return super.callSync(operation, request);
+    // `providers` describes the Rust core handle, whichever backend runs the operations.
+    if (this.#native === null || operation === "providers") return super.callSync(operation, request);
     if (this.#closed) throw new PqcaError("closed", "the handle is closed");
     const text = toJson(request);
     try {

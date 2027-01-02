@@ -78,6 +78,10 @@ export type Layout =
 
 /** The runtime engine of one service. Every call runs on a worker thread. */
 export class Engine extends Handle {
+  /** Which backend runs each registry algorithm (`core`, or `none` where the core does not serve it). */
+  backends(): Record<string, "core" | "native" | "none">;
+  /** The Rust core's provider running each algorithm it serves (for example `aws-lc-rs`). */
+  providers(): Record<string, string>;
   static open(config: Config): Promise<Engine>;
   protectField(table: string, column: string, recordPk: readonly string[], plaintext: Bytes, options?: { orgId?: string; rowVersion?: number }): Promise<StoredValue>;
   openField(table: string, column: string, recordPk: readonly string[], value: Json, options?: { rowVersion?: number }): Promise<Buffer>;

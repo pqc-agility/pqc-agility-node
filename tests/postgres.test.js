@@ -195,6 +195,10 @@ describe("with PostgreSQL", { skip }, () => {
     }
 
     const engine = await Engine.open(config("PQCA_NODE_RT", { required: ["AES-256-CTR", "ML-DSA-65", "HMAC-SHA512"], service_name: service }));
+    // The engine runs everything in the core in this preview, and names the core's providers.
+    assert.ok(Object.values(engine.backends()).every((b) => b === "core" || b === "none"));
+    assert.equal(engine.backends()["ML-DSA-65"], "core");
+    assert.ok(Object.keys(engine.providers()).every((a) => engine.backends()[a] === "core"));
     const row = uuid7();
     const stored = await engine.protectField("customers", "email", [row], "Alice@Example.com", { orgId: org });
     assert.equal(stored.key_label, "node-contact");

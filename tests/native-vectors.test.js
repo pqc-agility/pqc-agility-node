@@ -13,6 +13,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { NativeCore, CoreError } from "../src/native/core.js";
+import { providerInvalid } from "../src/native/errors.js";
 import { NodeProvider } from "../src/native/provider.js";
 import { isComposed } from "../src/native/composed.js";
 
@@ -59,6 +60,8 @@ class TapedProvider extends NodeProvider {
   kemEncapsulate(algorithm, publicKey) {
     if (isComposed(algorithm)) return super.kemEncapsulate(algorithm, publicKey);
     this.require(algorithm);
+    // A refused call recorded nothing: refuse the same public keys before replaying.
+    super.kemEncapsulate(algorithm, publicKey);
     const h = sha256(publicKey);
     const e = this.take(this.encapsulations, (x) => x.algorithm === algorithm && x.public_key_sha256 === h, "encapsulation");
     return { ciphertext: Buffer.from(e.ciphertext, "hex"), sharedSecret: Buffer.from(e.shared_secret, "hex") };
@@ -66,6 +69,9 @@ class TapedProvider extends NodeProvider {
 
   sign(algorithm, privateKey, message, context) {
     if (isComposed(algorithm)) return super.sign(algorithm, privateKey, message, context);
+    // A refused call recorded nothing: the providers refuse a context over 255 bytes (FIPS 204
+    // and 205) before signing, so the replay does too.
+    if (context.length > 255) throw providerInvalid();
     const h = sha256(message);
     const c = Buffer.from(context).toString("hex");
     const s = this.take(this.signatures, (x) => x.algorithm === algorithm && x.message_sha256 === h && x.context === c, "signature");
